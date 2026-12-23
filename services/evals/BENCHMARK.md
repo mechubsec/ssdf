@@ -10,7 +10,7 @@ This package contains the **NL→SQL benchmark corpus and scoring infrastructure
 2. Translate them to ClickHouse SQL queries
 3. Return structured JSON answers that match ground truth
 
-This is **not** a general-purpose SQL benchmark—it's specifically designed for **SSDF's firewall log analysis domain** (reachable at [SSDF](https://github.com/fastrevmd-lab/ssdf)).
+This is **not** a general-purpose SQL benchmark—it's specifically designed for **SSDF's firewall log analysis domain** (reachable at [SSDF](https://github.com/mechubsec/ssdf)).
 
 ## When to Use This Benchmark
 
