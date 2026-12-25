@@ -137,8 +137,8 @@ def _select_sql() -> str:
         "    groupUniqArray(4)(event_outcome) AS outcomes\n"
         "FROM ssdf.events\n"
         f"WHERE event_action IN ({actions})\n"
-        "  AND timestamp >= {since:DateTime64(3,'UTC')}\n"
-        "  AND timestamp < {until:DateTime64(3,'UTC')}\n"
+        "  AND timestamp >= parseDateTimeBestEffort({since:String}, 'UTC')\n"
+        "  AND timestamp < parseDateTimeBestEffort({until:String}, 'UTC')\n"
         "GROUP BY tenant_id, observer_hostname, ingress_zone, egress_zone, day,\n"
         "         src_ip, dst_ip_eff, transport, dst_port, app, provider\n"
     )
@@ -152,6 +152,7 @@ def run_once(client, now: datetime.datetime, lookback_days: int = 3) -> int:
     result = client.query(
         _SELECT_SQL,
         parameters={"since": since.isoformat(), "until": until.isoformat()},
+        tz_mode="aware",  # a naive time would be stored as this machine's local time
     )
     rows = [list(row) for row in result.result_rows]
     if not rows:

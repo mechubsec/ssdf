@@ -22,7 +22,7 @@ class _FakeChClient:
         self.insert_table = None
         self.last_params = None
 
-    def query(self, sql, parameters=None):
+    def query(self, sql, parameters=None, tz_mode=None):
         self.last_params = parameters
         return _FakeQueryResult(self._rows)
 

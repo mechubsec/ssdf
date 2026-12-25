@@ -135,6 +135,7 @@ jobs:
           for service in entity topo; do
             (cd "services/$service" && uv sync --extra dev && uv run pytest tests/test_flow_agg_contract.py -m contract -q)
           done
+          cd services/policy && uv sync --extra dev && uv run pytest tests/test_rollup_contract.py -m contract -q
       - name: Migration runner on an empty database
         working-directory: .
         env:

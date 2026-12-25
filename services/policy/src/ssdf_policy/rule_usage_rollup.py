@@ -48,8 +48,8 @@ SELECT
     sum(coalesce(network_bytes, 0)) AS bytes
 FROM ssdf.events
 WHERE rule_name != ''
-  AND timestamp >= {since:DateTime64(3,'UTC')}
-  AND timestamp < {until:DateTime64(3,'UTC')}
+  AND timestamp >= parseDateTimeBestEffort({since:String}, 'UTC')
+  AND timestamp < parseDateTimeBestEffort({until:String}, 'UTC')
 GROUP BY tenant_id, bucket_start, provider, observer_hostname, rule_name
 """
 
@@ -75,6 +75,7 @@ def run_once(client, now: datetime.datetime, lookback_hours: int = 3) -> int:
     result = client.query(
         _SELECT_SQL,
         parameters={"since": since.isoformat(), "until": until.isoformat()},
+        tz_mode="aware",  # a naive time would be stored as this machine's local time
     )
     rows = [list(row) for row in result.result_rows]
     if not rows:

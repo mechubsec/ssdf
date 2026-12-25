@@ -36,6 +36,8 @@ MIGRATIONS = (
     "002_topology",
     "004_entities",
     "006_observer_hostname",
+    "019_rule_usage_hourly",
+    "025_flow_tuples_daily",
     "028_host_logs",
     "029_policy_drift",
 )
@@ -44,15 +46,11 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 def statements(sql: str):
     """Yield executable statements, dropping comment-only and empty fragments."""
-    for chunk in sql.split(";"):
-        lines = [
-            line
-            for line in chunk.splitlines()
-            if line.strip() and not line.strip().startswith("--")
-        ]
-        statement = "\n".join(lines).strip()
-        if statement:
-            yield statement
+    # Comments first: they may contain semicolons.
+    code = [line for line in sql.splitlines() if not line.strip().startswith("--")]
+    for chunk in "\n".join(code).split(";"):
+        if chunk.strip():
+            yield chunk.strip()
 
 
 def apply(host: str, port: int, repo_root: pathlib.Path) -> int:
