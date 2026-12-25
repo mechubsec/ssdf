@@ -145,3 +145,22 @@ def test_device_rollup_failure_does_not_lose_subject_results():
     assert result["subjects"][0]["name"] == "juniper"
     assert "graph unavailable" in result["devices_error"]
     assert result["healthy"] is False
+
+
+def test_revision_is_reported(tmp_path):
+    revision_file = tmp_path / "REVISION"
+    revision_file.write_text("abc123\n")
+    ch = _FakeCH({"ssdf.events": {"n": 5, "probe_max_ts": "x", "hours_since": 0.1}})
+    result = FabricTools(ch, manifest=(FRESH,), revision_file=str(revision_file)).fabric_status()
+    assert result["revision"] == "abc123"
+
+
+def test_missing_revision_is_null(tmp_path):
+    """An undeployed checkout (or an empty file) has no revision; that is not a fault."""
+    empty = tmp_path / "EMPTY"
+    empty.write_text("\n")
+    ch = _FakeCH({"ssdf.events": {"n": 5, "probe_max_ts": "x", "hours_since": 0.1}})
+    for path in (tmp_path / "absent", empty):
+        result = FabricTools(ch, manifest=(FRESH,), revision_file=str(path)).fabric_status()
+        assert result["revision"] is None
+        assert result["healthy"] is True

@@ -282,9 +282,11 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         (juniper, paloalto, proxmox, unifi) and EVERY resolver (topo, entity,
         policy, health, public-metrics) against a declared freshness budget.
         Use for "is anything broken/stale", "is the whole fabric healthy", "did a
-        collector or resolver stop" questions. Returns {healthy, subjects:[{name, kind, signal,
-        last_seen, hours_since, budget_hours, stale}], devices:{total,fresh,stale},
-        summary}. For per-device firewall detail use ingest_status instead."""
+        collector or resolver stop" questions. Returns {healthy, revision, subjects:[{name,
+        kind, signal, last_seen, hours_since, budget_hours, stale}],
+        devices:{total,fresh,stale}, summary}. revision is the commit SHA deployed on
+        this MCP server, or null if unknown. For per-device firewall detail use
+        ingest_status instead."""
         return fabric.fabric_status()
 
     def lab_topology_snapshot() -> dict:
