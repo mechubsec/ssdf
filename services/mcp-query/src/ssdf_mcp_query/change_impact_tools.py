@@ -66,7 +66,20 @@ def _deny_logging_observed(rows: list[dict]) -> dict[tuple[str, str], bool]:
     return observed
 
 
-def _aggregate_candidates(rows: list[dict], provider: str) -> list[dict]:
+def _global_rule_names(rules: list[dict]) -> dict[str, str]:
+    """Logged name -> configured name, for the rules configured as global only.
+
+    A name that a zone rule also uses is left out, so a log line for one of the
+    two never counts as agreement with the other."""
+    zone_names = {r["rule_name"] for r in rules if not r.get("is_global")}
+    return {
+        r["rule_name"] + GLOBAL_RULE_SUFFIX: r["rule_name"]
+        for r in rules
+        if r.get("is_global") and r["rule_name"] not in zone_names
+    }
+
+
+def _aggregate_candidates(rows: list[dict], provider: str, rules: list[dict]) -> list[dict]:
     """Group raw `ssdf.events` rows into effective-tuple candidates (doc §1.3).
 
     `provider` is always the tool call's own argument, never read off the row.
@@ -77,6 +90,7 @@ def _aggregate_candidates(rows: list[dict], provider: str) -> list[dict]:
     """
     from ssdf_policy.change_impact.flowtuple import effective_tuple
 
+    global_names = _global_rule_names(rules)
     buckets: dict[tuple, dict] = {}
     for row in rows:
         tup = effective_tuple(row, provider)
@@ -110,7 +124,7 @@ def _aggregate_candidates(rows: list[dict], provider: str) -> list[dict]:
                 bucket["last_seen"] = ts
         rule_name = row.get("rule_name")
         if rule_name:
-            bucket["logged_rules"].add(rule_name.removesuffix(GLOBAL_RULE_SUFFIX))
+            bucket["logged_rules"].add(global_names.get(rule_name, rule_name))
     out = []
     for bucket in buckets.values():
         bucket["logged_rules"] = sorted(bucket["logged_rules"])
@@ -334,7 +348,7 @@ class ChangeImpactTools:
         truncated = len(raw_rows) > DEFAULT_CANDIDATE_LIMIT
         if truncated:
             raw_rows = raw_rows[:DEFAULT_CANDIDATE_LIMIT]
-        candidates = _aggregate_candidates(raw_rows, provider)
+        candidates = _aggregate_candidates(raw_rows, provider, p_rules)
         deny_logging_observed = _deny_logging_observed(raw_rows)
 
         return evaluate_change_impact(
