@@ -24,7 +24,8 @@ verifying key without making every pre-rotation checkpoint unverifiable.
 
 Finding types (the ``type`` field of each reported issue):
 
-- ``content_edit`` — a stored row_hash no longer matches its recomputed hash.
+- ``content_edit`` — a stored row_hash no longer matches its recomputed hash,
+  or two copies of an evidence row (live/archive) differ (``chain_inputs``).
 - ``missing_predecessor`` — a row's prev_hash names no present row and no
   trusted anchor.
 - ``unreachable`` — a row is not reachable from genesis or a trusted anchor.
@@ -33,7 +34,8 @@ Finding types (the ``type`` field of each reported issue):
 - ``unverifiable_checkpoint`` — a checkpoint's signature does not verify
   against the configured keyring.
 - ``checkpoint_head_missing`` — a still-young checkpoint's head row is absent
-  from both ``ssdf.audit`` and a vouching bridge row.
+  from both ``ssdf.audit`` and a vouching bridge row. Evidence-tier heads are
+  required at any age.
 - ``stale_checkpoint`` — a chain has rows newer than its latest verified
   checkpoint, and that checkpoint is itself overdue on the nominal schedule.
 - ``checkpoint_count_regression`` — a chain's verified checkpoints do not
@@ -47,8 +49,9 @@ Finding types (the ``type`` field of each reported issue):
 - ``unidentified_writer`` — an evidence-tier row's ``args`` carry no usable
   ``server_id`` to group it by writer.
 - ``premature_truncation`` — informational: something in the anchor path
-  looks younger than the TTL schedule says it should. Two distinct triggers
-  share this type: (1) the checkpoint being used as an anchor is itself not
+  looks younger than the TTL schedule says it should. Three distinct triggers
+  share this type (the third: an evidence row found only in the archive while
+  still too young to have expired from ``ssdf.audit``, see ``chain_inputs``): (1) the checkpoint being used as an anchor is itself not
   old enough that the rows it stands in for could have legitimately expired
   (see ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the
   bridge walk had to traverse to reach that anchor has a ``ts`` newer than
@@ -314,6 +317,15 @@ def _anchor_dangling_hash(
     return False, issues, []
 
 
+def _younger_than_ttl(row: dict, now: dt.datetime) -> bool:
+    """Whether ``row`` is too young for ssdf.audit's TTL to have evicted it.
+    A naive ``ts`` is UTC."""
+    ts = row["ts"]
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=dt.timezone.utc)
+    return now - ts < dt.timedelta(days=_AUDIT_TTL_DAYS - _CHECKPOINT_INTERVAL_SLACK_DAYS)
+
+
 def _premature_bridge_departure_issue(
     first_bridge_row: dict | None, now: dt.datetime
 ) -> list[dict]:
@@ -331,12 +343,47 @@ def _premature_bridge_departure_issue(
     """
     if first_bridge_row is None:
         return []
-    ts = first_bridge_row["ts"]
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=dt.timezone.utc)
-    if now - ts < dt.timedelta(days=_AUDIT_TTL_DAYS - _CHECKPOINT_INTERVAL_SLACK_DAYS):
+    if _younger_than_ttl(first_bridge_row, now):
         return [{"type": "premature_truncation", "row_hash": first_bridge_row["row_hash"]}]
     return []
+
+
+# shortcut: the archive's TTL is 410 days, so a genesis from August 2026 expires in October 2027; anchor evidence chains on a signed checkpoint before then.
+def chain_inputs(
+    chain: tuple[str, str], live: list[dict], archived: list[dict], now: dt.datetime
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """(rows, bridge_rows, issues) to verify one chain with.
+
+    Evidence chains are verified over the union of ``ssdf.audit`` (``live``)
+    and ``ssdf.audit_evidence`` (``archived``): their writer hashes cannot be
+    recomputed, so they can never be bridged. Live duplicates are kept for
+    ``duplicate_row``; an archived copy is added only when its hash is not
+    already present. Every other tier is returned unchanged.
+    """
+    if chain[0] != "evidence":
+        return live, archived, []
+    first_copy: dict[str, dict] = {}
+    for row in live:
+        first_copy.setdefault(row["row_hash"], row)
+    rows = list(live)
+    edited: set[str] = set()
+    issues: list[dict] = []
+    for row in archived:
+        row_hash = row["row_hash"]
+        if not row_hash:  # legacy rows share the empty hash and are never linked
+            continue
+        known = first_copy.get(row_hash)
+        if known is None:
+            first_copy[row_hash] = row
+            rows.append(row)
+            if _younger_than_ttl(row, now):
+                issues.append({"type": "premature_truncation", "row_hash": row_hash})
+            continue
+        differs = any(row.get(column) != known.get(column) for column in _VERIFY_COLUMNS)
+        if differs and row_hash not in edited:
+            edited.add(row_hash)
+            issues.append({"type": "content_edit", "row_hash": row_hash})
+    return rows, [], issues
 
 
 def _checkpoint_head_issues(
@@ -348,8 +395,9 @@ def _checkpoint_head_issues(
     honoured_bootstraps: frozenset[Checkpoint] = frozenset(),
 ) -> list[dict]:
     """Every checkpoint's signature is verified regardless of age; age only
-    gates the head-presence check. An honoured bootstrap is exempt from it:
-    its head is by definition already gone."""
+    gates the head-presence check, and never for the evidence tier, whose rows
+    all stay on disk (archive) far longer than ssdf.audit's TTL. An honoured
+    bootstrap is exempt: its head is by definition already gone."""
     if keyring is None:
         return []
     issues: list[dict] = []
@@ -361,7 +409,9 @@ def _checkpoint_head_issues(
             continue
         if checkpoint in honoured_bootstraps:
             continue
-        if _is_old_enough_to_anchor(checkpoint.checkpoint_ts, now):
+        if checkpoint.tier != "evidence" and _is_old_enough_to_anchor(
+            checkpoint.checkpoint_ts, now
+        ):
             continue
         if checkpoint.head_row_hash in by_hash:
             continue
@@ -379,10 +429,7 @@ def _bridge_row_vouches_for_head(bridge_row: dict, now: dt.datetime) -> bool:
     this tier through the normal archival path, and that its content still
     recomputes to its stored hash.
     """
-    ts = bridge_row["ts"]
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=dt.timezone.utc)
-    if now - ts < dt.timedelta(days=_AUDIT_TTL_DAYS - _CHECKPOINT_INTERVAL_SLACK_DAYS):
+    if _younger_than_ttl(bridge_row, now):
         return False
     if not _content_recomputable(bridge_row):
         return False  # unauthenticated link, as in _anchor_dangling_hash

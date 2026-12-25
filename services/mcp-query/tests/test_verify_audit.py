@@ -3,7 +3,7 @@ import datetime as dt
 
 from ssdf_mcp_query.audit_chain import compute_row_hash
 from ssdf_mcp_query.checkpoint_verify import Checkpoint, key_fingerprint
-from ssdf_mcp_query.verify_audit import verify_tier
+from ssdf_mcp_query.verify_audit import chain_inputs, verify_tier
 
 
 def _keyring(verifying_key: bytes) -> dict[str, bytes]:
@@ -1463,3 +1463,83 @@ def test_bootstrap_bridge_walk_works_at_the_oldest_age_the_window_must_cover():
         verify_tier(full[3:], checkpoints=[bootstrap], bridge_rows=full[1:3], keyring=ring, now=now)
         == []
     )
+
+
+# Union rule: an evidence chain is verified over live and archived rows together.
+_UNION_NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+
+
+def _union_rows():
+    """Five linked evidence rows: 0-2 dated 100 days before now, 3-4 dated 10."""
+    rows = _writer_hashed_evidence_chain(5, "srv", _UNION_NOW - dt.timedelta(days=100))
+    for offset, row in enumerate(rows[3:]):
+        row["ts"] = _UNION_NOW - dt.timedelta(days=10) + dt.timedelta(seconds=offset)
+    return rows
+
+
+def _verify(live, archived, checkpoints=(), ring=None):
+    rows, bridge_rows, issues = chain_inputs(("evidence", "srv"), live, archived, _UNION_NOW)
+    issues += verify_tier(rows, checkpoints, bridge_rows, ring, _UNION_NOW)
+    return {issue["type"] for issue in issues}
+
+
+def test_expired_evidence_rows_are_read_from_the_archive():
+    full = _union_rows()
+    assert _verify(full[3:], full[:3]) == set()
+
+
+def test_overlap_between_the_tables_is_not_a_duplicate():
+    full = _union_rows()
+    assert _verify(full[2:], full[:3]) == set()
+
+
+def test_a_row_archived_twice_is_not_a_duplicate():
+    full = _union_rows()
+    assert _verify(full[3:], full[:3] + [dict(full[1])]) == set()
+
+
+def test_a_row_inserted_twice_live_is_still_a_duplicate():
+    full = _union_rows()
+    assert "duplicate_row" in _verify(full[3:] + [dict(full[3])], full[:3])
+
+
+def test_deleting_an_archived_row_is_reported():
+    full = _union_rows()
+    assert "missing_predecessor" in _verify(full[3:], [full[0], full[2]])
+
+
+def test_deleting_a_live_row_that_was_never_archived_is_reported():
+    full = _union_rows()
+    assert "missing_predecessor" in _verify([full[4]], full[:3])
+
+
+def test_live_row_missing_too_early_is_reported():
+    full = _union_rows()
+    assert _verify([full[4]], full[:4]) == {"premature_truncation"}
+
+
+def test_archived_copy_that_differs_is_a_content_edit():
+    full = _union_rows()
+    edited = dict(full[2], principal="someone-else")
+    assert _verify(full[2:], full[:2] + [edited]) == {"content_edit"}
+
+
+def test_archived_copies_that_differ_from_each_other_are_a_content_edit():
+    full = _union_rows()
+    edited = dict(full[1], principal="someone-else")
+    assert _verify(full[3:], full[:3] + [edited]) == {"content_edit"}
+
+
+def test_deleting_the_archived_prefix_up_to_an_old_checkpoint_is_reported():
+    full = _union_rows()
+    key, ring = _bootstrap_keys()
+    signed_at = (_UNION_NOW - dt.timedelta(days=95)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    old_checkpoint = _signed_checkpoint_for(
+        key, "evidence", "srv", full[1]["row_hash"], signed_at, 2
+    )
+    assert "checkpoint_head_missing" in _verify(full[3:], [full[2]], [old_checkpoint], ring)
+
+
+def test_other_tiers_keep_the_bridge_path():
+    live, archived = _chain(2), _chain(1)
+    assert chain_inputs(("sovereign", ""), live, archived, _UNION_NOW) == (live, archived, [])
