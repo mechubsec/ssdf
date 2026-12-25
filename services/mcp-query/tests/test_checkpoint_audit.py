@@ -1112,3 +1112,11 @@ def test_run_refuses_an_evidence_chain_with_a_young_archive_only_row(monkeypatch
     full = _evidence_rows()
     client, result = _evidence_run(monkeypatch, full[4:], full[:4])
     _assert_evidence_refused(client, result)
+
+
+def test_run_checkpoints_an_evidence_chain_with_only_archived_rows(monkeypatch):
+    archived = _evidence_rows()[:3]
+    client, result = _evidence_run(monkeypatch, [], archived)
+    assert result.skipped == []
+    assert len(client.inserted) == 1
+    assert [c["row_count"] for c in result.inserted] == [3]

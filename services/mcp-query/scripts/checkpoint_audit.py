@@ -29,11 +29,14 @@ checkpointing an unverified chain is "the caller's mistake to avoid" -- this
 is that check, and `compute_next_checkpoint` separately refuses outright on
 the one tamper shape it can detect directly while walking the chain, rather
 than quietly picking a branch. `CH_CHECKPOINT_VERIFY_KEY_PATHS` is required
-(not merely recommended) so this self-verification step can always anchor
-past an already checkpointed, since-expired predecessor the same way
-verify_audit.py does (including bridging through ssdf.audit_evidence); a job
-that ran without it would silently skip self-verifying any chain whose
-genesis has expired, rather than fail closed up front.
+(not merely recommended) so this self-verification step can always check
+existing checkpoints and, for non-evidence chains, anchor past an already
+checkpointed, since-expired predecessor the same way verify_audit.py does
+(including bridging through ssdf.audit_evidence); a job that ran without it
+would silently skip self-verifying any such chain whose genesis has expired,
+rather than fail closed up front. Evidence chains are not anchored this way:
+they are verified from genesis over ssdf.audit and ssdf.audit_evidence
+together.
 
 ``CH_CHECKPOINT_VERIFY_KEY_PATHS`` is a keyring, not a single key — see
 docs/checkpoint-key-rotation.md for the rotation procedure and the overlap
@@ -42,8 +45,8 @@ window it requires.
 One-time bootstrap (``--bootstrap CHAIN``, CHAIN = ``TIER`` or
 ``TIER:SERVER_ID``): a chain whose genesis expired BEFORE checkpointing was
 enabled can never self-verify, so this job would never sign it. For the named
-chain only (never an evidence-tier chain: writer-hashed rows are not bridge
-material, so the anchor would not survive the next TTL turnover), and only if
+chain only (never an evidence-tier chain: those are verified from genesis over
+ssdf.audit and ssdf.audit_evidence together), and only if
 it has no checkpoints, no genesis, exactly one
 dangling prev_hash D, no integrity finding beyond that gap, and every row
 reachable forward from D, the job signs a checkpoint with ``row_count == 0``
@@ -372,8 +375,8 @@ def bootstrap_anchor(
     ``(dangling_hash, "")`` when all hold, else ``(None, reason)``."""
     if chain_tier == "evidence":
         return None, (
-            "evidence-tier chains cannot be bootstrapped: writer-hashed rows are never "
-            "bridge material, so the anchor would fail at the next TTL turnover"
+            "evidence-tier chains cannot be bootstrapped: they are verified from genesis "
+            "over ssdf.audit and ssdf.audit_evidence together"
         )
     if checkpoints:
         return None, f"chain already has {len(checkpoints)} checkpoint(s); bootstrap is one-time"
