@@ -114,8 +114,9 @@ Each step stops the rollout if its check fails.
 
 - [ ] **Step 1: Repeat the schema comparison.** Only `029`, `migrations_applied` and the one user may differ.
 - [ ] **Step 2: Baseline.** On 701, run `run_migrations.py --baseline 028`, then a plain run with a new `DRIFT_PW` to apply 029. Pass: a second plain run prints `All migrations already applied`.
+- [ ] Before the first deploy of each guest, take a snapshot of it. Until a guest has one verified deploy, `pct rollback` is the way back: `deploy.sh` can't restore a hand-copied source together with its old units and packages. Remove the snapshots after a day without faults.
 - [ ] **Step 3: Add `CH_HOST`** to `/etc/ssdf-mcp/secrets.env` on 703 and 702. **Deploy 703**, then **702**. Pass on 702: a tool call by an existing client is audited, and `ssdf-checkpoint.service` succeeds for every chain. The repo's units set `MCP_AUDIT_REQUIRED=1`, so a server without a working audit login refuses to start: roll back if that happens.
-- [ ] **Step 4: Set new passwords** for `ssdf_ruleusage` and `ssdf_flowtuples` (no query by either is on record) and write `/etc/ssdf-rule-usage/ENV.local` and `/etc/ssdf-flow-tuples/ENV.local`, mode 600, on 704.
+- [ ] **Step 4: Set new passwords** for `ssdf_ruleusage` and `ssdf_flowtuples` (no query by either is on record) and write `/etc/ssdf-rule-usage/ENV.local` and `/etc/ssdf-flow-tuples/ENV.local`, mode 600, on 704, with the same `CH_HOST`, `CH_PORT`, `CH_SECURE` and `CH_CA_FILE` as `/etc/ssdf-policy/ENV.local`. Run each service once by hand after the deploy: a timer looks healthy even when its runs fail.
 - [ ] **Step 5: Deploy 704**, remove the five `runtime-max.conf` drop-ins, and reload systemd. Pass: every resolver's next run succeeds.
 - [ ] **Step 6: Backfill once** with `RULE_USAGE_LOOKBACK_HOURS=720` and `FLOW_TUPLES_LOOKBACK_DAYS=30`. Both tables replace on re-insert, so a repeat is safe. If either hits a memory or time limit, use smaller windows.
 - [ ] **Step 7: Done when** `deploy.sh --check` exits 0 for all three guests, and `unused_rules` gives a verdict other than `unknown` for at least one rule.
