@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from .rule_builders import build_device_log_coverage_sql  # noqa: F401  (re-exported, reused unchanged)
+from .rule_builders import (
+    OBSERVER_IS_DEVICE,
+    build_device_log_coverage_sql,  # noqa: F401  (re-exported, reused unchanged)
+)
 from .timeparse import parse_time
 
 # Candidate-pull row cap (doc §2.1): ssdf_ro allows up to 1,000,000 result
@@ -165,7 +168,7 @@ def build_candidate_pull_sql(
         "network_transport, destination_port, ext, network_bytes AS bytes, "
         "rule_name, event_action, timestamp "
         "FROM ssdf.events "
-        "WHERE observer_hostname = {device:String} "
+        f"WHERE {OBSERVER_IS_DEVICE} "
         "AND timestamp >= parseDateTimeBestEffort({since:String}) "
         "AND timestamp < parseDateTimeBestEffort({until:String}) "
         "AND event_action IN ("
