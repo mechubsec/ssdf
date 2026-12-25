@@ -8,7 +8,7 @@ This directory contains ClickHouse DDL and configuration for SSDF.
 - `002_topology.sql` - Topology graph schema
 - `003_topo_user.sql` - Read-only user for topology queries
 - `004_entities.sql` - Entity table
-- `005_entity_user.sql` - Read-only user for entity queries
+- `005_entity_user.sql` - Read-only user for entity queries (also needs `RO_PW`: creates `ssdf_ro`)
 - `006_observer_hostname.sql` - Observer hostname mapping
 - `007_audit.sql` - Audit log table
 - `008_public_views.sql` - Public views

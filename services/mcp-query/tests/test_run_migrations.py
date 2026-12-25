@@ -167,6 +167,24 @@ def test_run_error_message_omits_argv_and_output(monkeypatch):
     assert "1" in message  # exit code
 
 
+def test_run_closes_stdin_unless_input_is_given(monkeypatch):
+    """`clickhouse-client --query "INSERT ..."` reads stdin as INSERT data, so an
+    inherited open pipe (ssh, pct exec) hangs the runner forever."""
+    captured = {}
+
+    def _fake_run(cmd, **kwargs):
+        captured.clear()
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    run_migrations._run("x", ["true"], "")
+    assert captured["stdin"] is subprocess.DEVNULL
+    run_migrations._run("x", ["true"], "", input="SELECT 1")
+    assert captured["input"] == "SELECT 1"
+    assert "stdin" not in captured
+
+
 # ---------------------------------------------------------------------------
 # get_applied_migrations: fail closed, never silently "nothing applied"
 # ---------------------------------------------------------------------------
