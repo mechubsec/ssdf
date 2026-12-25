@@ -139,7 +139,8 @@ class Lab:
                 0o755,
             )
         for env in ("ssdf-mcp/secrets.env", "ssdf-archiver/archiver.env"):
-            write(self.guest / "etc" / env, f"CH_HOST={SECRET}")  # no final newline
+            # no final newline
+            write(self.guest / "etc" / env, f"MCP_ALLOWED_HOSTS={SECRET}\nCH_HOST={SECRET}")
         write(self.guest / "etc/ssdf-checkpoint/checkpoint.env", f"CH_HOST={SECRET}\n")
         for service in (*services, "rule-usage", "flow-tuples"):
             examples = self.repo.glob(f"services/{service}/infra/ENV*.example")
@@ -415,6 +416,7 @@ def test_pending_migration_blocks_the_deploy(lab):
 def test_placeholder_address_without_override_blocks_the_deploy(lab):
     write(lab.guest / "etc/ssdf-mcp/secrets.env", "CH_PASSWORD=x\n")
     assert_refused(lab, "env /etc/ssdf-mcp/secrets.env lacks CH_HOST")
+    assert_refused(lab, "env /etc/ssdf-mcp/secrets.env lacks MCP_ALLOWED_HOSTS")
     check = lab.run("702", "--check")
     assert "env /etc/ssdf-mcp/secrets.env lacks CH_HOST" in check.stdout.splitlines()
 

@@ -78,6 +78,10 @@ class Config:
     # an unconfigured deployment behaves exactly as it did before.
     max_calls_per_minute: int = 0
     max_concurrent_calls: int = 0
+    # The names clients reach this server by, as "host:port" (MCP_ALLOWED_HOSTS).
+    # Behind the nginx edge the app is bound to loopback, where fastmcp answers
+    # 421 to every other Host. Empty keeps that default.
+    allowed_hosts: tuple[str, ...] = ()
 
 
 def ch_tls_kwargs(config: "Config") -> dict:
@@ -201,6 +205,13 @@ def load_token_map() -> dict[str, TokenPrincipal]:
     return tokens
 
 
+def parse_allowed_hosts(value: str) -> tuple[str, ...]:
+    """Parse comma-separated ``host:port`` names; fastmcp would expand a wildcard."""
+    if "*" in value or "?" in value:
+        raise ConfigError("MCP_ALLOWED_HOSTS takes exact host:port names, not wildcards")
+    return tuple(name.strip() for name in value.split(",") if name.strip())
+
+
 def load_config() -> Config:
     password = os.environ.get("CH_PASSWORD")
     if password is None:
@@ -228,4 +239,5 @@ def load_config() -> Config:
         ch_ca_file=os.environ.get("CH_CA_FILE") or None,
         max_calls_per_minute=int(os.environ.get("MCP_MAX_CALLS_PER_MINUTE", "0")),
         max_concurrent_calls=int(os.environ.get("MCP_MAX_CONCURRENT_CALLS", "0")),
+        allowed_hosts=parse_allowed_hosts(os.environ.get("MCP_ALLOWED_HOSTS", "")),
     )
