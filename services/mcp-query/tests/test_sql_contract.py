@@ -593,3 +593,28 @@ def test_rule_queries_match_a_firewall_that_logs_its_full_name(raw, ch):
             assert len(pulled) == rows
     finally:
         raw.command(f"DELETE FROM ssdf.events WHERE tenant_id = '{tenant}'")
+
+
+def test_rule_usage_finds_a_junos_global_rule(raw, ch):
+    """Junos logs a global policy as `NAME(global)`; its configured name is `NAME`."""
+    tenant, device = "t_contract_global", "fw-global"
+    hour = _NOW.replace(minute=0, second=0) - dt.timedelta(hours=1)
+    # The last three are other rules.
+    names = ["web", "web(global)", "web2(global)", "web-(global)", "WEB(global)"]
+    raw.command(f"DELETE FROM ssdf.rule_usage_hourly WHERE tenant_id = '{tenant}'")
+    raw.insert(
+        "ssdf.rule_usage_hourly",
+        [[tenant, hour, "juniper", device, n, 10**i, 0] for i, n in enumerate(names)],
+        column_names=[
+            "tenant_id",
+            "bucket_start",
+            "provider",
+            "observer_hostname",
+            "rule_name",
+            "sessions",
+            "bytes",
+        ],
+    )
+    for rule, sessions in (("web", 11), ("web(global)", 10), ("we", 0)):
+        rows = ch.run(*build_rule_usage_sql(device, rule, "now-3h", "now"))["rows"]
+        assert sum(int(r["sessions"]) for r in rows) == sessions

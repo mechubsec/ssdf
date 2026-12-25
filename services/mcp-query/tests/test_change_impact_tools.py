@@ -91,7 +91,8 @@ def test_policy_entity_to_rule_round_trips_scalar_and_list_fields():
     assert rule["match_unknown"] is False
 
 
-def test_change_impact_json_delta_end_to_end_with_fakes():
+@pytest.mark.parametrize("logged_name", ["RULE-A", "RULE-A(global)"])
+def test_change_impact_json_delta_end_to_end_with_fakes(logged_name):
     policies = [_policy_entity("RULE-A", action="deny")]
     store = FakeEntityStore(policies)
     object_book = {"address_books": {"global": {"addresses": {}, "address_sets": {}}}}
@@ -104,7 +105,7 @@ def test_change_impact_json_delta_end_to_end_with_fakes():
             "network_transport": "tcp",
             "destination_port": 443,
             "ext": {},
-            "rule_name": "RULE-A",
+            "rule_name": logged_name,
             "timestamp": "2026-09-25T00:00:00",
         }
         for _ in range(150)

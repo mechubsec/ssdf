@@ -27,6 +27,7 @@ from .change_impact_builders import (
     build_policy_version_cutoff_sql,
     policy_entity_to_rule,
 )
+from .rule_builders import GLOBAL_RULE_SUFFIX
 from .timeparse import parse_time
 
 DEFAULT_WINDOW_DAYS = 14  # doc §4: raw-events default until flow_tuples_daily (task B) lands
@@ -109,7 +110,7 @@ def _aggregate_candidates(rows: list[dict], provider: str) -> list[dict]:
                 bucket["last_seen"] = ts
         rule_name = row.get("rule_name")
         if rule_name:
-            bucket["logged_rules"].add(rule_name)
+            bucket["logged_rules"].add(rule_name.removesuffix(GLOBAL_RULE_SUFFIX))
     out = []
     for bucket in buckets.values():
         bucket["logged_rules"] = sorted(bucket["logged_rules"])
