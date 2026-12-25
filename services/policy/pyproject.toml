@@ -23,7 +23,7 @@ packages = ["src/ssdf_policy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-markers = ["integration: requires live ClickHouse + MCPs (deselect with -m 'not integration')"]
+markers = ["integration: requires live ClickHouse + MCPs (deselect with -m 'not integration')", "contract: requires only a throwaway ClickHouse; runs in CI against a service container"]
 
 [dependency-groups]
 dev = [
