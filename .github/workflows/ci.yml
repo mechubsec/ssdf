@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       clickhouse:
-        image: clickhouse/clickhouse-server:24.8-alpine
+        image: clickhouse/clickhouse-server:26.9-alpine
         ports:
           - 8123:8123
         env:
@@ -121,6 +121,15 @@ jobs:
           CH_PASSWORD: unused-by-contract-suite
           MCP_AUTH_TOKEN: unused-by-contract-suite
         run: uv run pytest tests/test_sql_contract.py tests/test_public_views_migration.py tests/test_audit_ttl_contract.py tests/test_events_ocsf_views_contract.py tests/test_policy_drift_contract.py -m contract -q
+      - name: Resolver SQL contract tests
+        working-directory: .
+        env:
+          CH_CONTRACT_HOST: 127.0.0.1
+          CH_CONTRACT_PORT: "8123"
+        run: |
+          for service in entity topo; do
+            (cd "services/$service" && uv sync --extra dev && uv run pytest tests/test_flow_agg_contract.py -m contract -q)
+          done
 
   vector-test:
     # MEC-219 N3: infra/vector/vector.toml carries the F1/F4/F5/MEC-186/
