@@ -139,7 +139,9 @@ jobs:
         working-directory: .
         env:
           CH_CONTAINER: ${{ job.services.clickhouse-migrations.id }}
+          PYTHONUNBUFFERED: "1"
         run: |
+          set -o pipefail  # a runner that hangs after printing the text must still fail
           printf '#!/bin/sh\nexec docker exec -i -e CLICKHOUSE_PASSWORD %s clickhouse-client "$@"\n' "$CH_CONTAINER" > "$RUNNER_TEMP/clickhouse-client"
           chmod +x "$RUNNER_TEMP/clickhouse-client"
           export PATH="$RUNNER_TEMP:$PATH"
@@ -148,8 +150,8 @@ jobs:
           done
           for _ in $(seq 1 60); do clickhouse-client --query "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
           # stdin is deliberately a pipe that stays open, as over ssh: it must not hang the runner.
-          timeout 120 python3 scripts/run_migrations.py < <(exec sleep 150 2>/dev/null) | grep "Successfully applied"
-          timeout 120 python3 scripts/run_migrations.py < <(exec sleep 150 2>/dev/null) | grep "All migrations already applied"
+          timeout 120 python3 scripts/run_migrations.py < <(exec sleep 150 2>/dev/null) | tee /dev/stderr | grep "Successfully applied"
+          timeout 120 python3 scripts/run_migrations.py < <(exec sleep 150 2>/dev/null) | tee /dev/stderr | grep "All migrations already applied"
 
   vector-test:
     # MEC-219 N3: infra/vector/vector.toml carries the F1/F4/F5/MEC-186/

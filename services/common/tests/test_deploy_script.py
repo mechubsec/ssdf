@@ -38,11 +38,11 @@ esac""",
 """,
     "curl": """cat >/dev/null
 port=30032; [ "$GUEST" != 703 ] || port=30033
-[[ ${@: -1} == "https://10.0.0.1:$port/mcp" ]] || exit 9
+[[ ${@: -1} == "https://192.0.2.1:$port/mcp" ]] || exit 9
 [[ "$*" == *"--cacert $SSDF_DEPLOY_ROOT/etc/nginx/ssdf/ssdf-ca.crt "* ]] || exit 9
 printf %s "${FAKE_HTTP:-401}"
 """,
-    "hostname": '[ "$1" = -I ] && echo 10.0.0.1',
+    "hostname": '[ "$1" = -I ] && echo 192.0.2.1',
     "uv": '[ ! -e "$STATE/uv_fails" ] && echo requests==1.0',
     "git": """[[ -z ${GIT_FAIL:-} || "$*" != *$GIT_FAIL* ]] || exit 128
 exec REAL_GIT "$@"
@@ -437,6 +437,14 @@ def test_check_lists_extra_files(lab):
             "extra topo",
         ]
     )
+    assert "did not complete" not in result.stderr
+
+
+def test_check_that_breaks_off_says_so(lab):
+    lab.deploy("702")
+    result = lab.run("702", "--check", SSH_FAIL="REVISION")  # the /opt/src listing call
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FAIL: the check did not complete" in result.stderr
 
 
 def test_check_changes_nothing(lab):

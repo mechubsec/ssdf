@@ -79,7 +79,7 @@ done
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
-REFUSED=0 STAGE="" PREVIOUS="" # STAGE: "", installing, swapping, swapped
+REFUSED=0 STAGE="" PREVIOUS="" # STAGE: "", installing, swapping, swapped, drift
 finish() {
   local rc=$?
   rm -rf "$TMP"
@@ -95,6 +95,8 @@ finish() {
   elif ((!CHECK)); then
     echo "FAIL: the running source is unchanged." >&2
     [[ "$STAGE" != installing ]] || echo "A venv may be partly updated: rerun, or deploy the current revision again." >&2
+  elif [[ "$STAGE" != drift ]]; then
+    echo "FAIL: the check did not complete" >&2
   fi
   exit 1
 }
@@ -209,6 +211,7 @@ EOS
   )"
   [[ -z "$drift" ]] && exit 0
   echo "$drift"
+  STAGE=drift
   exit 1
 fi
 
