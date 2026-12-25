@@ -327,21 +327,26 @@ because it is reading two chains as one.
 
 A writer's second run continues its first run's chain, so on startup it reads
 its own head — the `row_hash` of its most recent row — rather than starting a
-new root:
+new root. Read `ssdf.audit` and `ssdf.audit_evidence` together: a writer quiet
+for more than 90 days has no row left in `ssdf.audit`, so seeding from that table
+alone would start a second root, which verifies as a permanent `fork`.
 
 ```sql
 -- as ssdf_audit_verify
+WITH writer_rows AS (
+    SELECT row_hash, prev_hash
+    FROM ssdf.audit
+    WHERE tier = 'evidence'
+      AND JSONExtractString(args, 'server_id') = {server_id:String}
+    UNION ALL
+    SELECT row_hash, prev_hash
+    FROM ssdf.audit_evidence
+    WHERE tier = 'evidence'
+      AND JSONExtractString(args, 'server_id') = {server_id:String}
+)
 SELECT DISTINCT row_hash
-FROM ssdf.audit
-WHERE tier = 'evidence'
-  AND JSONExtractString(args, 'server_id') = {server_id:String}
-  AND row_hash NOT IN (
-      SELECT prev_hash
-      FROM ssdf.audit
-      WHERE tier = 'evidence'
-        AND JSONExtractString(args, 'server_id') = {server_id:String}
-        AND prev_hash != ''
-  )
+FROM writer_rows
+WHERE row_hash NOT IN (SELECT prev_hash FROM writer_rows WHERE prev_hash != '')
 ```
 
 The tail is the row **nothing else points at** — it is found by following the
@@ -353,11 +358,11 @@ an interior hash forks its own chain, and a fork verifies as two valid chains.
 
 An empty result means a genuinely new writer, which starts a root.
 
-Note the `DISTINCT`. Two *rows* can share one unreferenced `row_hash` — that is
-exactly what an ambiguous-timeout duplicate of the current tail looks like, and
-it is one chain head, not two. Comparing row counts would call it a fork and
-stall ingestion over a condition that is merely a duplicate, which
-`verify_audit.py` already reports as `duplicate_row`.
+Note the `DISTINCT`. Two *rows* can share one unreferenced `row_hash` — the
+live and archived copies of the current tail, or an ambiguous-timeout duplicate
+of it — and that is one chain head, not two. Comparing row counts would call it
+a fork and stall ingestion over a condition that is merely a duplicate
+(`verify_audit.py` already reports a live one as `duplicate_row`).
 
 **More than one _distinct_ hash is the answer to a different question.** A
 healthy chain has exactly one unreferenced tail; two distinct ones mean it has

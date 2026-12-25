@@ -269,3 +269,43 @@ def test_archive_query_returns_old_evidence_but_not_old_sovereign(raw):
 
     returned = [r["tier"] for chain in by_chain.values() for r in chain if r["principal"] == marker]
     assert returned == ["evidence"]
+
+
+def _documented_seed_query() -> str:
+    """The writer's seed query, taken from the evidence contract so it cannot drift."""
+    contract = Path(__file__).resolve().parents[3] / "docs/audit-evidence-contract-v1.md"
+    section = contract.read_text().split("### Seeding a new run", 1)[1]
+    return section.split("```sql\n", 1)[1].split("```", 1)[0]
+
+
+@pytest.mark.parametrize(
+    "archived_slice, live_slice",
+    [(slice(0, 3), slice(0, 0)), (slice(0, 3), slice(1, 4))],
+    ids=["tail only in the archive", "chain overlapping both tables"],
+)
+def test_documented_seed_query_returns_the_chain_tail(raw, archived_slice, live_slice):
+    ddl = Path(__file__).resolve().parents[3] / "infra/clickhouse/023_audit_evidence.sql"
+    create = ddl.read_text().split("CREATE TABLE IF NOT EXISTS ssdf.audit_evidence", 1)[1]
+    raw.command(f"CREATE TABLE IF NOT EXISTS ssdf.audit_evidence{create.split(';', 1)[0]}")
+    # The contract schema has no ssdf.audit; the query needs only the shared columns.
+    raw.command("CREATE TABLE IF NOT EXISTS ssdf.audit AS ssdf.audit_evidence")
+
+    now = dt.datetime.now(dt.timezone.utc)
+    server_id = uuid.uuid4().hex
+    rows, prev = [], ""
+    for i in range(4):
+        row = dict(_row(i, now, prev), tier="evidence", args=f'{{"server_id":"{server_id}"}}')
+        row["row_hash"] = prev = f"sha256:{server_id}-{i}"
+        rows.append(row)
+    for table_name, table_rows in [
+        ("ssdf.audit_evidence", rows[archived_slice]),
+        ("ssdf.audit", rows[live_slice]),
+    ]:
+        if table_rows:
+            values = [[row[c] for c in _COLUMNS] for row in table_rows]
+            raw.insert(table_name, values, column_names=_COLUMNS)
+
+    tails = raw.query(_documented_seed_query(), parameters={"server_id": server_id}).result_rows
+
+    expected = (rows[live_slice] or rows[archived_slice])[-1]["row_hash"]
+    assert [tail[0] for tail in tails] == [expected]
