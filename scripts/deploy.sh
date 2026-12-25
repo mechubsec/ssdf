@@ -244,19 +244,20 @@ on_guest "mkdir -p $ROOT/opt/src.new"
 tar -C "$SRC" --owner=0 --group=0 -c . | ssh "$PVE_HOST" "pct exec $CTID -- tar -x -p -C $ROOT/opt/src.new"
 
 # Dependencies first: if this fails, the running source has not been touched.
+# Wheels only: building an sdist would fetch its build tools without hashes.
 for entry in "${STALE[@]}"; do
   read -r venv _ <<<"$entry"
   echo "=== [$CTID] install dependencies into /opt/$venv ==="
   STAGE=installing
   on_guest "rm -f $ROOT/opt/$venv/.ssdf-requirements"
-  on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes -r $ROOT/opt/src.new/.requirements/$venv"
+  on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes --only-binary :all: -r $ROOT/opt/src.new/.requirements/$venv"
 done
 
 # Kept out of the venvs, so its pins cannot fight with theirs.
 if ((${#STALE[@]})); then
   STAGE=installing
   read -r venv _ <<<"${STALE[0]}"
-  on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes --target $ROOT/opt/src.new/.build -r $ROOT/opt/src.new/.requirements/build"
+  on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes --only-binary :all: --target $ROOT/opt/src.new/.build -r $ROOT/opt/src.new/.requirements/build"
 fi
 
 echo "=== [$CTID] swap /opt/src ==="

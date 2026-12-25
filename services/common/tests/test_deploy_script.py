@@ -60,7 +60,7 @@ for arg; do
       want=${venv##*/}
       [[ $args != *" --target "* ]] || { want=build; grep -q hatchling "$arg" || exit 9; }
       [[ $arg == "$opt/src.new/.requirements/$want" && -f $arg ]] || exit 9
-      [[ $args == *" --require-hashes "* ]] || exit 9 ;;
+      [[ $args == *" --require-hashes --only-binary :all: "* ]] || exit 9 ;;
     --target)
       [[ $arg == "$opt/src.new/.build" ]] || exit 9
       [ ! -e "$STATE/build_fails" ] || exit 1
@@ -214,7 +214,7 @@ def test_deploy_puts_the_commit_on_the_guest(lab):
     head = git(lab.repo, "rev-parse", "origin/main")
     assert (lab.guest / "opt/src/REVISION").read_text() == head + "\n"
     assert (lab.guest / "opt/src/mcp-query/src/ssdf_mcp_query/server.py").is_file()
-    assert "pip install -q --require-hashes -r" in lab.log()
+    assert "pip install -q --require-hashes --only-binary :all: -r" in lab.log()
     assert "pip install -q --no-deps --no-build-isolation -e" in lab.log()
     assert "systemctl restart ssdf-mcp-query.service" in lab.log()
     assert (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").is_file()
@@ -244,7 +244,7 @@ def test_failed_install_leaves_the_old_source(lab, failure):
     (lab.state / failure).unlink()
     (lab.state / "log").unlink()
     lab.deploy("702", "--rev", previous)
-    assert "pip install -q --require-hashes -r" in lab.log()
+    assert "pip install -q --require-hashes --only-binary :all: -r" in lab.log()
 
 
 @pytest.mark.parametrize(
