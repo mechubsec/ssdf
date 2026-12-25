@@ -1,0 +1,28 @@
+[Unit]
+Description=SSDF ssdf.audit chain checkpoints (self-verify, sign, persist)
+Documentation=file:///opt/src/mcp-query/scripts/checkpoint_audit.py
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ssdf-checkpoint
+Group=ssdf-checkpoint
+# Root-only file; systemd reads it before dropping to ssdf-checkpoint.
+EnvironmentFile=/etc/ssdf-checkpoint/checkpoint.env
+Environment=CHECKPOINT_SIGNING_KEY_PATH=/etc/ssdf-checkpoint/key/signing.key
+Environment=CH_CHECKPOINT_VERIFY_KEY_PATHS=/etc/ssdf-checkpoint/verify.key
+Environment=CHECKPOINT_SIGNER_BIN=/usr/local/bin/mecmcp-audit-checkpoint
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/src/mcp-query
+ExecStart=/opt/ssdf-mcp/bin/python /opt/src/mcp-query/scripts/checkpoint_audit.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -24,6 +24,9 @@ test:
 migrate:
     CH_HOST="${CH_HOST:-127.0.0.1}" CH_NATIVE_PORT="${CH_NATIVE_PORT:-9000}" CH_USER="${CH_USER:-default}" CH_PASSWORD="$CH_PASSWORD" python3 scripts/run_migrations.py
 
+deploy guest *args:
+    ./scripts/deploy.sh {{guest}} {{args}}
+
 demo:
     @echo "Starting SSDF single-host profile..."
     @echo ""

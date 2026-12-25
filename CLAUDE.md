@@ -137,6 +137,12 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 - **Locally:** `just lint`, `just test`, or per service
   `cd services/<name> && uv run pytest -m "not integration" -q`.
 
+### Deploying a guest
+
+- `./scripts/deploy.sh <702|703|704> --check` shows drift; without `--check` it deploys `origin/main`
+  (`just deploy <guest> …`). Roll back with `--rev <commit>`; set `PVE_HOST_SSH` for the real host.
+- It ships the commit, never the working tree, and refuses while migrations are pending.
+
 ### M1 (SRX → Vector → ClickHouse)
 - Run Vector unit tests: `vector test infra/vector/vector.toml`
 - Validate Vector config: `CH_HOST=127.0.0.1 vector validate --no-environment infra/vector/vector.toml`
