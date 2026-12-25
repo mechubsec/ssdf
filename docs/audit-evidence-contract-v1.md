@@ -271,11 +271,11 @@ This query is consumed by:
 
 ## Retention
 
-Evidence records follow the existing `ssdf.audit` TTL:
-- **90 days** (per migration 007)
-- Evidence older than 90 days is automatically purged by ClickHouse
+- **`ssdf.audit`: 90 days** (migration 007), then purged by ClickHouse
+- **`ssdf.audit_evidence`: 410 days** (migration 023), holding the copy the
+  archiver (`scripts/archive_audit.py`) takes once a row is 75 days old
 
-For long-term compliance storage, export evidence rows to cold archive before TTL expiration.
+For storage beyond 410 days, export evidence rows before the archive expires them.
 
 ## Authentication
 
@@ -304,13 +304,16 @@ Evidence records participate in a hash chain **per writer**, keyed
    (mecmcp-audit `sinks/ssdf.rs` `compute_record_hash`). It includes the
    record's nanosecond `timestamp` and fields that ssdf.audit does not store,
    so **SSDF cannot recompute it**. `verify_audit.py` therefore checks evidence
-   rows for linkage, reachability and checkpoint anchoring only, never content,
+   rows for linkage, reachability, checkpoint head and count, and agreement
+   between the live and archived copies, never content against the hash,
    and prints `content=writer-hashed(not-recomputed)` for the tier. Content
    integrity for evidence rows rests on the writer's signed segments. The
    exemption needs both `tier = 'evidence'` and a `sha256:<hex>` row_hash, and
    writer-hashed rows are never used to bridge to a checkpoint (their
-   `prev_hash` link cannot be authenticated), so evidence chains anchor only
-   directly on a checkpoint head.
+   `prev_hash` link cannot be authenticated). Instead, evidence chains are
+   verified from genesis over `ssdf.audit` and `ssdf.audit_evidence` together,
+   and every evidence checkpoint's head must be present in one of them. This
+   holds until the archive's 410-day TTL.
 
 ### Why per writer
 
@@ -325,21 +328,26 @@ because it is reading two chains as one.
 
 A writer's second run continues its first run's chain, so on startup it reads
 its own head — the `row_hash` of its most recent row — rather than starting a
-new root:
+new root. Read `ssdf.audit` and `ssdf.audit_evidence` together: a writer quiet
+for more than 90 days has no row left in `ssdf.audit`, so seeding from that table
+alone would start a second root, which verifies as a permanent `fork`.
 
 ```sql
 -- as ssdf_audit_verify
+WITH writer_rows AS (
+    SELECT row_hash, prev_hash
+    FROM ssdf.audit
+    WHERE tier = 'evidence'
+      AND JSONExtractString(args, 'server_id') = {server_id:String}
+    UNION ALL
+    SELECT row_hash, prev_hash
+    FROM ssdf.audit_evidence
+    WHERE tier = 'evidence'
+      AND JSONExtractString(args, 'server_id') = {server_id:String}
+)
 SELECT DISTINCT row_hash
-FROM ssdf.audit
-WHERE tier = 'evidence'
-  AND JSONExtractString(args, 'server_id') = {server_id:String}
-  AND row_hash NOT IN (
-      SELECT prev_hash
-      FROM ssdf.audit
-      WHERE tier = 'evidence'
-        AND JSONExtractString(args, 'server_id') = {server_id:String}
-        AND prev_hash != ''
-  )
+FROM writer_rows
+WHERE row_hash NOT IN (SELECT prev_hash FROM writer_rows WHERE prev_hash != '')
 ```
 
 The tail is the row **nothing else points at** — it is found by following the
@@ -351,11 +359,11 @@ an interior hash forks its own chain, and a fork verifies as two valid chains.
 
 An empty result means a genuinely new writer, which starts a root.
 
-Note the `DISTINCT`. Two *rows* can share one unreferenced `row_hash` — that is
-exactly what an ambiguous-timeout duplicate of the current tail looks like, and
-it is one chain head, not two. Comparing row counts would call it a fork and
-stall ingestion over a condition that is merely a duplicate, which
-`verify_audit.py` already reports as `duplicate_row`.
+Note the `DISTINCT`. Two *rows* can share one unreferenced `row_hash` — the
+live and archived copies of the current tail, or an ambiguous-timeout duplicate
+of it — and that is one chain head, not two. Comparing row counts would call it
+a fork and stall ingestion over a condition that is merely a duplicate
+(`verify_audit.py` already reports a live one as `duplicate_row`).
 
 **More than one _distinct_ hash is the answer to a different question.** A
 healthy chain has exactly one unreferenced tail; two distinct ones mean it has

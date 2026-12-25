@@ -24,12 +24,10 @@ verified as usual. `verify_audit.py` marks such a chain
 ## Evidence chains are refused
 
 Only non-evidence chains (in practice `sovereign`) can be bootstrapped. Evidence
-rows carry writer hashes SSDF cannot recompute, so they are never bridge
-material; a bootstrapped evidence chain would fall back to
-`missing_predecessor` at its next TTL turnover and could not be re-bootstrapped.
-The job refuses any `tier == 'evidence'` chain (including the writerless
-`evidence:` bucket), and the verifier never honours an evidence-tier bootstrap
-(`invalid_bootstrap`).
+chains are verified from genesis over `ssdf.audit` and `ssdf.audit_evidence`
+together, so they need no bootstrap. The job refuses any `tier == 'evidence'`
+chain (including the writerless `evidence:` bucket), and the verifier never
+honours an evidence-tier bootstrap (`invalid_bootstrap`).
 
 ## Preconditions (checked by the job; any failure prints its reason, signs nothing for the chain, exits non-zero)
 
