@@ -1,0 +1,24 @@
+[Unit]
+Description=SSDF ssdf.audit archiver (copy rows into ssdf.audit_evidence before the 90-day TTL)
+Documentation=file:///opt/src/mcp-query/scripts/archive_audit.py
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+# Root-only file; systemd reads it before switching to the dynamic user.
+EnvironmentFile=/etc/ssdf-archiver/archiver.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/src/mcp-query
+ExecStart=/opt/ssdf-mcp/bin/python /opt/src/mcp-query/scripts/archive_audit.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

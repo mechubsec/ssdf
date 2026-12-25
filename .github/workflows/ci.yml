@@ -92,6 +92,11 @@ jobs:
           - 8123:8123
         env:
           CLICKHOUSE_SKIP_USER_SETUP: 1
+      # Stays empty until the migration runner step fills it.
+      clickhouse-migrations:
+        image: clickhouse/clickhouse-server:26.9-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: 1
     defaults:
       run:
         working-directory: services/mcp-query
@@ -130,6 +135,23 @@ jobs:
           for service in entity topo; do
             (cd "services/$service" && uv sync --extra dev && uv run pytest tests/test_flow_agg_contract.py -m contract -q)
           done
+      - name: Migration runner on an empty database
+        working-directory: .
+        env:
+          CH_CONTAINER: ${{ job.services.clickhouse-migrations.id }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          set -o pipefail  # a runner that hangs after printing the text must still fail
+          printf '#!/bin/sh\nexec docker exec -i -e CLICKHOUSE_PASSWORD %s clickhouse-client "$@"\n' "$CH_CONTAINER" > "$RUNNER_TEMP/clickhouse-client"
+          chmod +x "$RUNNER_TEMP/clickhouse-client"
+          export PATH="$RUNNER_TEMP:$PATH"
+          for name in $(grep -ohE '\$\{[A-Za-z_][A-Za-z0-9_]*' infra/clickhouse/[0-9]*.sql | tr -d '${' | sort -u); do
+            export "$name=12345"
+          done
+          for _ in $(seq 1 60); do clickhouse-client --query "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+          # stdin is deliberately a pipe that stays open, as over ssh: it must not hang the runner.
+          timeout 120 python3 scripts/run_migrations.py < <(exec sleep 150 2>/dev/null) | tee /dev/stderr | grep "Successfully applied"
+          timeout 120 python3 scripts/run_migrations.py < <(exec sleep 150 2>/dev/null) | tee /dev/stderr | grep "All migrations already applied"
 
   vector-test:
     # MEC-219 N3: infra/vector/vector.toml carries the F1/F4/F5/MEC-186/

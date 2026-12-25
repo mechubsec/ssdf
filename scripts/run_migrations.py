@@ -120,6 +120,9 @@ def _run(step: str, cmd: list[str], ch_password: str, **kwargs) -> subprocess.Co
         env["CLICKHOUSE_PASSWORD"] = ch_password
     else:
         env.pop("CLICKHOUSE_PASSWORD", None)
+    # clickhouse-client reads an inherited pipe as INSERT data and waits forever.
+    if "input" not in kwargs:
+        kwargs["stdin"] = subprocess.DEVNULL
     try:
         return subprocess.run(cmd, env=env, text=True, check=True, **kwargs)
     except subprocess.CalledProcessError as exc:

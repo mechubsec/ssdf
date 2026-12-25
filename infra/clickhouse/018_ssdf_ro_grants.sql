@@ -20,10 +20,7 @@
 -- ssdf.audit.
 --
 -- FRESH CLUSTER: 005, 010, 013 and 014 grant to or ALTER USER ssdf_ro before
--- this file creates it, so applying migrations in numeric order on a clean
--- cluster fails at 005 with "ssdf_ro not found". Apply 018 before 005 on a
--- fresh cluster; re-running 018 afterwards (in numeric order, on subsequent
--- deploys) is still the idempotent no-op described below.
+-- this file runs, so 005 creates the user first (same CREATE USER statement).
 --
 -- Re-running this file is a no-op on an already-provisioned lab: CREATE USER
 -- IF NOT EXISTS never touches an existing user's password, GRANT is

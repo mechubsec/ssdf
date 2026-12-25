@@ -237,6 +237,26 @@ def test_rule_usage_no_policy_match_leaves_hit_count_none():
     assert out["total_sessions"] == 0
 
 
+def test_rule_usage_reports_log_coverage_false_on_an_empty_rollup():
+    ch = FakeChClient(coverage_rows=[{"min_bucket": None, "max_bucket": None, "c": 0}])
+    tools = RuleTools(ch, FakeEntityStore([_policy("ALLOW-WEB")]))
+
+    out = tools.rule_usage("vsrx-ci", "ALLOW-WEB")
+    assert out["total_sessions"] == 0
+    assert out["log_coverage"] is False
+
+
+def test_rule_usage_reports_log_coverage_true_when_covered():
+    ch = FakeChClient(usage_by_rule={"ALLOW-WEB": []})
+    tools = RuleTools(ch, FakeEntityStore([]))
+
+    out = tools.rule_usage("vsrx-ci", "ALLOW-WEB")
+    assert out["log_coverage"] is True
+    usage_params, coverage_params = (params for _, params in ch.calls)
+    assert usage_params["since"] == coverage_params["since"]
+    assert usage_params["until"] == coverage_params["until"]
+
+
 # ---- rule_history ----
 
 

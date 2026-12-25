@@ -137,6 +137,12 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 - **Locally:** `just lint`, `just test`, or per service
   `cd services/<name> && uv run pytest -m "not integration" -q`.
 
+### Deploying a guest
+
+- `./scripts/deploy.sh <702|703|704> --check` shows drift; without `--check` it deploys `origin/main`
+  (`just deploy <guest> …`). Roll back with `--rev <commit>`; set `PVE_HOST_SSH` for the real host.
+- It ships the commit, never the working tree, and refuses while migrations are pending.
+
 ### M1 (SRX → Vector → ClickHouse)
 - Run Vector unit tests: `vector test infra/vector/vector.toml`
 - Validate Vector config: `CH_HOST=127.0.0.1 vector validate --no-environment infra/vector/vector.toml`
@@ -182,7 +188,7 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 - mcp-query unit tests (incl. entitystore/access_tools): `cd services/mcp-query && uv run pytest -m "not integration"`
 - One resolver pass: `cd services/entity && uv run python -m ssdf_entity.resolve_main`
 - One reconcile pass (merge+delete stale ip_only twins): `cd services/entity && uv run python -m ssdf_entity.reconcile_assets`
-- Apply entity schema + user: `clickhouse-client < infra/clickhouse/004_entities.sql` then `ENTITY_PW=<pw> envsubst < infra/clickhouse/005_entity_user.sql | clickhouse-client`.
+- Apply entity schema + user: `clickhouse-client < infra/clickhouse/004_entities.sql` then `: "${CH_ENTITY_PASSWORD:?}" "${CH_RO_PASSWORD:?}" && ENTITY_PW="$CH_ENTITY_PASSWORD" RO_PW="$CH_RO_PASSWORD" envsubst < infra/clickhouse/005_entity_user.sql | clickhouse-client` (005 also creates `ssdf_ro` if absent).
 - Deployed: resolver on Proxmox LXC **704** (shares host with M4 topo; venv `/opt/ssdf-entity`, env `/etc/ssdf-entity/ENV.local` mode 600) on a 5-min systemd timer (`ssdf-entity.timer` → oneshot `ssdf-entity.service`); writes CH 701 as `ssdf_entity` into `ssdf.entities`/`ssdf.entity_edges`. The `explain_access(client, server)` MCP tool lives on `ssdf-mcp-query` (702), reading as `ssdf_ro`. As-built coords in gitignored `services/entity/infra/ENV.local`.
 - **ClickHouse `toString(col) AS col` alias trap:** aliasing a `toString(...)` back to the source column name shadows the real typed column in WHERE/ORDER BY, turning datetime comparisons into lexical string compares. Qualify the column (e.g. `entity_edges.last_seen`) in filters. (Bug found in M6a live validation; see STATUS.md.)
 - **Segment-scoped asset identity (asset-duplication fix).** MAC is identity; IP is a per-vantage observation. Asset key is `mac:<mac>` when an ARP binding for the flow's firewall segment binds IP→MAC, else the segment-local fallback `ip:<segment>:<ip>` (was a global `ip:<ip>` that duplicated whenever the same IP sometimes did/didn't bind a MAC). `normalize_segment(name)` = first dotted label lowercased, so flow-side `observer_hostname` (FQDN) and binding-side `source_device` (short name) agree (`panosvm.example.com`→`panosvm`). A binding map `(segment, ip)→mac` is read from `topo_observations` arp_entry over `TOPO_BINDING_LOOKBACK_HOURS` (default 168h), latest-observation-wins; same IP+different MAC in one segment flags `ip_conflict` and never merges; same IP across segments stays distinct (NAT/branch reuse). The `COMMUNICATED_WITH` edge is keyed on **entity ids** (not raw IP pairs), so two IPs collapsing to one MAC share one edge and accumulate stats.
@@ -224,7 +230,7 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 - **Audit path:** every tool call writes one `ssdf.audit` row (ts, principal, tier=`sovereign`, tool, args-JSON, data_classes, decision allow|deny, row_count, error) as the `ssdf_audit` user on a connection SEPARATE from the `ssdf_ro` query path. Audit is best-effort — an insert failure is logged to stderr but never fails the tool call. A disallowed tool returns `{"error":"forbidden"}` (HTTP 200) and audits `decision="deny"` without invoking the tool. `CH_AUDIT_PASSWORD` unset ⇒ no-op auditor (server still runs) UNLESS `MCP_AUDIT_REQUIRED=1` (set on both shipped units, `ssdf-mcp-query.service` + `ssdf-mcp-public.service`), which instead refuses to start (fail-closed) — see `make_ch_auditor` in `audit.py`.
 - **Per-principal limits (issue #8, 2026-08-27):** `MCP_MAX_CALLS_PER_MINUTE` + `MCP_MAX_CONCURRENT_CALLS`, both default **0 = off** (an unconfigured deploy is unchanged). Enforced in `wrapper.audited_tool` via `ratelimit.PrincipalLimiter`, keyed on the authenticated principal — nginx's limits are per-IP (`$binary_remote_addr`), so agents behind one address share a bucket and no single token can be throttled. Both layers stay: nginx is the cheap per-address flood defence, this is per-identity fairness. A throttled call returns `{"error":"rate_limited"}` (NOT `forbidden` — throttling is transient, an authz denial never becomes permitted) and audits `decision="deny"`, so "was it throttled" is a question `ssdf.audit` answers. Limits are per-process, so per-tier by construction. Order matters: authz is checked BEFORE throttling, so a principal that may not call a tool is told that rather than blamed on load.
 - **Per-tool wrapper:** `wrapper.audited_tool` wraps each tool with `functools.wraps`, so FastMCP's schema (built via `get_type_hints`+`inspect.signature`) still sees the real tool signature/docstring. Tool return shapes are unchanged (agents already bind to them).
-- 702 is an editable install at `/opt/src/mcp-query/src` — sync source + `systemctl restart ssdf-mcp-query.service`; add `MCP_TOKENS_FILE`/`MCP_CLASSIFICATION_FILE`/`CH_AUDIT_USER`/`CH_AUDIT_PASSWORD` to `/etc/ssdf-mcp/…` (mode 600).
+- 702 is an editable install at `/opt/src/mcp-query/src` — deploy with `scripts/deploy.sh 702`; add `MCP_TOKENS_FILE`/`MCP_CLASSIFICATION_FILE`/`CH_AUDIT_USER`/`CH_AUDIT_PASSWORD` to `/etc/ssdf-mcp/…` (mode 600).
 - **Hands to M7b:** `classification.py` (taxonomy+map), `audit.py`+`ssdf.audit` (public process writes `tier="public"`), and the token-map auth pattern. Classes flagged `shareable` drive M7b's shareable views + `ssdf_public` grants.
 
 ### M7b (public MCP split — ssdf-mcp-public tier)
@@ -337,7 +343,7 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 - **Live-found deploy fixes (caught only post-deploy):** (1) `observed_by` `TYPE_MISMATCH` — `ssdf.events.timestamp` is `DateTime64(3,'UTC')` and rejects a raw ISO `+00:00` String cast ⇒ the window bound is wrapped `parseDateTimeBestEffort({since:String})` in `build_observers_for_ips_sql`. (NB: `alerts_for_pair`'s raw `{since:String}` is the same latent pattern — not yet tripped because its callers pass a compatible form.) (2) the `topology_snapshot` isolated-node bug above.
 - **Live dependency — panosvm (Proxmox guest 908 `3rdparty-fw`, renumbered from 900 on 2026-08-12):** paloalto ingest (and therefore `observed_by` for panosvm-side IPs + any panos-based eval question) goes stale whenever the panosvm VM is **stopped**. It was found stopped mid-eval; operator restart resumed ingest within ~minutes. guest 908 is on the `~/.claude/CLAUDE.md` NEVER-TOUCH list — flag to the operator rather than starting/stopping it.
 - **Corpus follow-through (`services/evals`):** `configured_policies`+`observed_by` added to `corpus.py` `SOVEREIGN_TOOLS`; `golden/core.yaml` re-points `topo-locate-labgen` to `observed_by` (short-label reference SQL) and `reach-configured-policy-count-panosvm` `required_tools` to `[configured_policies]` (its predicate already matched; only the tool-check needed updating once the model correctly routed to the new tool). `topo-firewall-inventory` expectation was `[panosvm, vSRX-test10]` at M12 (only those two were then onboarded); **superseded by M14** — the full fleet is now onboarded and the corpus expectation is the whole role-named fleet (`panosvm` + `vsrx-br01..br12`, `vsrx-campus-a/b`, `vsrx-ci`, `vsrx-core-a/b`, `vsrx-dc`, `vsrx-dmz`, `vsrx-isp-a/b`, `vsrx-prod`, `vsrx-wan-edge`). See `docs/naming-standard.md`.
-- Deploy = sync `services/mcp-query/src` to 702 `/opt/src/mcp-query/src` + `systemctl restart ssdf-mcp-query.service` (editable install). Backup before: 702 `/root/m12-backup-*`.
+- Deploy with `scripts/deploy.sh 702` (editable install). M12's pre-deploy backup: 702 `/root/m12-backup-*`.
 
 ### M7c (public de-identified metrics tier — services/public-metrics + metric MCP tools)
 - Replaces M7b's anonymized topology graph on the public tier with a keyed-pseudonymized
@@ -404,8 +410,8 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
   `mem_util_pct`/`cpu_util_pct` placeholders + the `honesty-device-metrics` eval update are
   deliberate follow-ons (NOT M13a). **Live dependency:** panosvm (guest 908) stopped ⇒ panos
   health rows go stale (flag the operator; do not start/stop it).
-- Deploy: rsync `services/health` to 704 venv `/opt/ssdf-health`, env
-  `/etc/ssdf-health/ENV.local` (mode 600), install `ssdf-health.{service,timer}`, enable timer.
+- Deploy with `scripts/deploy.sh 704` (venv `/opt/ssdf-health`, `ssdf-health.{service,timer}`); the env
+  file `/etc/ssdf-health/ENV.local` (mode 600) lives only on the guest.
 
 ### M14 (full-fleet telemetry + role-based naming)
 - **Fleet role-rename (M14a):** 23 logical vSRX firewalls renamed to role-based `vsrx-<role>` (all-lowercase kebab) across Proxmox VM names, Junos on-box host-names, rust-junosmcp `devices.json` keys, and SSDF (`JUNOS_DEVICES` ×3, Vector observer gate, eval corpus, docs). Standard: `docs/naming-standard.md`. panosvm unchanged. Vector observer gate dual-accepts old+new names during ~30-day transition (`graph_nodes` + `events` both TTL 30d), then legacy alternates pruned (Phase 1D follow-up).
@@ -418,7 +424,7 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 
 ### M15 (ssdf-common shared library)
 - New `services/common` package (`ssdf_common`: mcp_client, clickhouse client_kwargs, config ConfigError/McpEndpoint/load_mcp_endpoint/env_bool, collectors registry+run_collectors). 7 services migrated via thin re-export shims (zero behavior change, 538/538 tests: mcp-query 271, topo 66, entity 64, policy 41, public-metrics 69, health 27, evals 0).
-- Installed editable on 704 (5 services) + 702 + 703: `pip install -e /opt/src/common --no-deps`. Each service venv needs it alongside the service itself; a fresh deploy adds the editable install step.
+- Installed editable on 704 (5 services) + 702 + 703. Each service venv needs it alongside the service itself; `scripts/deploy.sh <guest>` installs it.
 - No code change to services — each reuses its shim `config.py`/`collectors/` (re-exports from `ssdf_common`). Cross-service helpers now centralized; future shared patterns land in `ssdf_common` (no per-service duplication).
 
 ### M17 (audit-chain checkpoints + long-retention evidence tier)
@@ -428,7 +434,7 @@ Device naming: see docs/naming-standard.md (fleet role-renamed 2026-07-06).
 - Apply OCSF export view + users: `: "${CH_OCSF_DEFINER_PASSWORD:?}" "${CH_AUDIT_EXPORT_PASSWORD:?}" && OCSF_DEFINER_PW="$CH_OCSF_DEFINER_PASSWORD" AUDIT_EXPORT_PW="$CH_AUDIT_EXPORT_PASSWORD" envsubst < infra/clickhouse/024_audit_ocsf_export.sql | clickhouse-client --host <701> --multiquery` (creates `ssdf.audit_ocsf_export`, `ssdf_audit_ocsf_definer`, `ssdf_audit_export`). Must run after 023. All four passwords are required — an unset/empty one aborts the apply rather than silently creating a passworded-by-empty-string user.
 - Apply events OCSF export view + users: `: "${CH_EVENTS_OCSF_DEFINER_PASSWORD:?}" "${CH_EVENTS_EXPORT_PASSWORD:?}" && EVENTS_OCSF_DEFINER_PW="$CH_EVENTS_OCSF_DEFINER_PASSWORD" EVENTS_EXPORT_PW="$CH_EVENTS_EXPORT_PASSWORD" envsubst < infra/clickhouse/026_events_ocsf_export.sql | clickhouse-client --host <701> --multiquery` (creates `ssdf.events_ocsf_export`, `ssdf_events_ocsf_definer`, `ssdf_events_export`). Must run after 001 (events). `EVENTS_OCSF_DEFINER_PW` is its own variable, distinct from 024's `OCSF_DEFINER_PW` -- different privilege domain, must not share a credential.
 - Apply events OCSF authentication export view + users: `: "${CH_EVENTS_OCSF_DEFINER_PASSWORD:?}" "${CH_EVENTS_EXPORT_PASSWORD:?}" && EVENTS_OCSF_DEFINER_PW="$CH_EVENTS_OCSF_DEFINER_PASSWORD" EVENTS_EXPORT_PW="$CH_EVENTS_EXPORT_PASSWORD" envsubst < infra/clickhouse/027_events_ocsf_authentication.sql | clickhouse-client --host <701> --multiquery` (creates `ssdf.events_ocsf_authentication_export`, reuses `ssdf_events_ocsf_definer`/`ssdf_events_export`). Must run after 026.
-- Run `services/mcp-query/scripts/checkpoint_audit.py` and `archive_audit.py` on a schedule (e.g. daily, via the deploy's scheduler of choice); neither schedules itself.
+- `services/mcp-query/scripts/archive_audit.py` and `checkpoint_audit.py` run daily on 702 from `ssdf-archiver.timer` (03:00 UTC) and `ssdf-checkpoint.timer` (03:30 UTC), installed by `scripts/deploy.sh 702`.
 
 Future Rust/Python components will record their own commands here as they are scaffolded.
 

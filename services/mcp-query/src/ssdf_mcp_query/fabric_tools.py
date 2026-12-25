@@ -13,13 +13,25 @@ import datetime as _dt
 from .fabric_manifest import MANIFEST, build_subject_sql, signal_label
 
 
+def _read_revision(path: str = "/opt/src/REVISION") -> str | None:
+    """The commit SHA the deploy wrote, or None if there is none to read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 class FabricTools:
     """Runs the declared liveness probes. Stateless apart from its stores."""
 
-    def __init__(self, ch_client, liveness=None, manifest=MANIFEST):
+    def __init__(
+        self, ch_client, liveness=None, manifest=MANIFEST, revision_file="/opt/src/REVISION"
+    ):
         self._ch = ch_client
         self._liveness = liveness
         self._manifest = manifest
+        self._revision_file = revision_file
 
     def _probe(self, subject) -> dict:
         """Probe one subject. A query failure becomes a reported error, never a
@@ -61,8 +73,9 @@ class FabricTools:
     def fabric_status(self) -> dict:
         """Report freshness for every declared source and resolver.
 
-        Returns {healthy, checked_at, subjects[], devices, summary}. ``healthy``
-        is true only when nothing is stale and nothing errored.
+        Returns {healthy, checked_at, revision, subjects[], devices, summary}.
+        ``healthy`` is true only when nothing is stale and nothing errored.
+        ``revision`` is the deployed commit SHA, or None if unknown.
         """
         subjects = [self._probe(s) for s in self._manifest]
         subjects.sort(key=lambda s: (not s["stale"], s["name"]))
@@ -73,6 +86,7 @@ class FabricTools:
         result = {
             "healthy": stale == 0 and errored == 0,
             "checked_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds"),
+            "revision": _read_revision(self._revision_file),
             "subjects": subjects,
             "devices": None,
             "summary": {

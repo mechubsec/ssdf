@@ -282,9 +282,11 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         (juniper, paloalto, proxmox, unifi) and EVERY resolver (topo, entity,
         policy, health, public-metrics) against a declared freshness budget.
         Use for "is anything broken/stale", "is the whole fabric healthy", "did a
-        collector or resolver stop" questions. Returns {healthy, subjects:[{name, kind, signal,
-        last_seen, hours_since, budget_hours, stale}], devices:{total,fresh,stale},
-        summary}. For per-device firewall detail use ingest_status instead."""
+        collector or resolver stop" questions. Returns {healthy, revision, subjects:[{name,
+        kind, signal, last_seen, hours_since, budget_hours, stale}],
+        devices:{total,fresh,stale}, summary}. revision is the commit SHA deployed on
+        this MCP server, or null if unknown. For per-device firewall detail use
+        ingest_status instead."""
         return fabric.fabric_status()
 
     def lab_topology_snapshot() -> dict:
@@ -362,7 +364,10 @@ def build_app(tier: str = "sovereign") -> FastMCP:
     ) -> dict:
         """Hourly traffic-log usage for one configured rule (ssdf.rule_usage_hourly,
         rolled up from ssdf.events.rule_name) plus the device's own cumulative
-        hit-count counter if collected. Times accept ISO-8601 or relative
+        hit-count counter if collected. log_coverage false means the rollup does not
+        cover the window for this device, so 0 sessions means "no data", not
+        "unused"; true only means the rollup has data near both ends of the window
+        (gaps in between are not detected). Times accept ISO-8601 or relative
         ("now-24h"); default window 24h."""
         return rule_tools.rule_usage(device_name, rule_name, since=since, until=until)
 
@@ -381,7 +386,10 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         """End-to-end deterministic view of one rule: current config, recent version
         history, traffic-log + hit-counter usage, and the same used/unused/unknown
         verdict unused_rules would give it. `summary` is assembled by string
-        formatting the cited fields only -- no model-generated safety judgment."""
+        formatting the cited fields only -- no model-generated safety judgment.
+        With no since/until, `usage` (including `sessions_in_window` and
+        `usage.log_coverage`) covers the last 24h, while `unused_verdict` and
+        `usage_status` cover the last 7d."""
         return rule_tools.explain_rule(device_name, rule_name, since=since, until=until)
 
     def change_impact(
