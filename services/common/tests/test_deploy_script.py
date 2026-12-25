@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from collections import Counter
 from pathlib import Path
 
@@ -43,18 +44,32 @@ port=30032; [ "$GUEST" != 703 ] || port=30033
 printf %s "${FAKE_HTTP:-401}"
 """,
     "hostname": '[ "$1" = -I ] && echo 192.0.2.1',
-    "uv": '[ ! -e "$STATE/uv_fails" ] && echo requests==1.0',
+    "uv": '[ ! -e "$STATE/uv_fails" ] || exit 1\n'
+    "[[ $* == *'--only-group build'* ]] || { echo requests==1.0; exit; }\n"
+    "[[ $PWD == */services/common ]] && echo hatchling==1.0",
     "git": """[[ -z ${GIT_FAIL:-} || "$*" != *$GIT_FAIL* ]] || exit 128
 exec REAL_GIT "$@"
 """.replace("REAL_GIT", shutil.which("git")),
 }
 PIP = """cat >/dev/null
 echo "pip $*" >>"$STATE/log"
-venv=${0%/bin/pip} prev=
+venv=${0%/bin/pip} prev= opt=${0%/*/bin/pip} args=" $* "
 for arg; do
   case $prev in
-    -r) [[ $arg == "${venv%/*}/src.new/.requirements/${venv##*/}" && -f $arg ]] || exit 9 ;;
-    -e) [ -f "$arg/pyproject.toml" ] || exit 9; [ ! -e "$STATE/editable_fails" ] || exit 1 ;;
+    -r)
+      want=${venv##*/}
+      [[ $args != *" --target "* ]] || { want=build; grep -q hatchling "$arg" || exit 9; }
+      [[ $arg == "$opt/src.new/.requirements/$want" && -f $arg ]] || exit 9
+      [[ $args == *" --require-hashes --only-binary :all: "* ]] || exit 9 ;;
+    --target)
+      [[ $arg == "$opt/src.new/.build" ]] || exit 9
+      [ ! -e "$STATE/build_fails" ] || exit 1
+      mkdir -p "$arg" ;;
+    -e)
+      # The build backend comes from /opt/src/.build: nothing may be downloaded here.
+      [[ $PIP_NO_INDEX == 1 && $PYTHONPATH == "$opt/src/.build" && -d $PYTHONPATH ]] || exit 9
+      [[ $args == *" --no-build-isolation "* && -f $arg/pyproject.toml ]] || exit 9
+      [ ! -e "$STATE/editable_fails" ] || exit 1 ;;
   esac
   prev=$arg
 done
@@ -199,8 +214,8 @@ def test_deploy_puts_the_commit_on_the_guest(lab):
     head = git(lab.repo, "rev-parse", "origin/main")
     assert (lab.guest / "opt/src/REVISION").read_text() == head + "\n"
     assert (lab.guest / "opt/src/mcp-query/src/ssdf_mcp_query/server.py").is_file()
-    assert "pip install -q --require-hashes -r" in lab.log()
-    assert "pip install -q --no-deps -e" in lab.log()
+    assert "pip install -q --require-hashes --only-binary :all: -r" in lab.log()
+    assert "pip install -q --no-deps --no-build-isolation -e" in lab.log()
     assert "systemctl restart ssdf-mcp-query.service" in lab.log()
     assert (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").is_file()
 
@@ -209,12 +224,13 @@ def test_deploy_puts_the_commit_on_the_guest(lab):
     assert "pip " not in lab.log()
 
 
-def test_failed_install_leaves_the_old_source(lab):
+@pytest.mark.parametrize("failure", ["pip_fails", "build_fails"])
+def test_failed_install_leaves_the_old_source(lab, failure):
     lab.deploy("702")
     previous = lab.revision()
     pyproject = (lab.repo / "services/mcp-query/pyproject.toml").read_text()
     lab.commit("services/mcp-query/pyproject.toml", pyproject + "\n# new dependency\n")
-    (lab.state / "pip_fails").touch()
+    (lab.state / failure).touch()
 
     result = lab.run("702")
 
@@ -225,10 +241,10 @@ def test_failed_install_leaves_the_old_source(lab):
     assert "# new dependency" not in (lab.guest / "opt/src/mcp-query/pyproject.toml").read_text()
     # The venv may be half installed, so even the old revision must run pip again.
     assert not (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").exists()
-    (lab.state / "pip_fails").unlink()
+    (lab.state / failure).unlink()
     (lab.state / "log").unlink()
     lab.deploy("702", "--rev", previous)
-    assert "pip install -q --require-hashes -r" in lab.log()
+    assert "pip install -q --require-hashes --only-binary :all: -r" in lab.log()
 
 
 @pytest.mark.parametrize(
@@ -326,6 +342,18 @@ def test_failure_after_the_swap_prints_the_rollback(lab, flag, text):
 def test_every_guest_deploys(lab, guest):
     lab.deploy(guest)
     assert (lab.guest / "opt/src/.verified").is_file()
+    assert lab.log().count("--target") == 1  # the build tools, once however many venvs
+
+
+def test_the_build_backend_is_hash_pinned():
+    """Reads the real files: a new backend or build requirement must be added to the pin."""
+    for pyproject in REPO.glob("services/*/pyproject.toml"):
+        build = tomllib.loads(pyproject.read_text())["build-system"]
+        assert build == {"requires": ["hatchling"], "build-backend": "hatchling.build"}, pyproject
+    lock = tomllib.loads((REPO / "services/common/uv.lock").read_text())
+    packages = {package["name"]: package for package in lock["package"]}
+    for name in ("hatchling", "editables"):
+        assert all(wheel["hash"] for wheel in packages[name]["wheels"]), name
 
 
 def test_failed_verification_prints_the_rollback(lab):
