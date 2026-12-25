@@ -188,7 +188,7 @@ if ((CHECK)); then
          !(path in want) { print "extra " path; next }
          { if (want[path] != $1) print "differs " path; delete want[path] }
          END { for (f in want) print "missing " f }' "$TMP/want" "$TMP/have"
-    guest "$ROOT/opt/src" "${SERVICES[@]}" REVISION .verified .requirements <<'EOS'
+    guest "$ROOT/opt/src" "${SERVICES[@]}" REVISION .verified .requirements .build <<'EOS'
 cd "$1" 2>/dev/null || exit 0; shift
 shopt -s dotglob nullglob
 for entry in *; do printf '%s\n' "$@" | grep -qxF -- "$entry" || echo "extra $entry"; done
@@ -236,6 +236,9 @@ for entry in "${VENVS[@]}"; do
   recorded="$(guest "$ROOT/opt/$venv/.ssdf-requirements" <<<'[ ! -e "$1" ] || cat "$1"')"
   [[ "$hash" == "$recorded" ]] || STALE+=("$venv $hash ${members[*]}")
 done
+# The build backend is pinned too, so the editable install downloads nothing.
+(cd "$SRC/common" &&
+  uv export -q --locked --only-group build --no-emit-project --no-emit-local) >"$SRC/.requirements/build"
 on_guest "rm -rf $ROOT/opt/src.new"
 on_guest "mkdir -p $ROOT/opt/src.new"
 tar -C "$SRC" --owner=0 --group=0 -c . | ssh "$PVE_HOST" "pct exec $CTID -- tar -x -p -C $ROOT/opt/src.new"
@@ -248,6 +251,13 @@ for entry in "${STALE[@]}"; do
   on_guest "rm -f $ROOT/opt/$venv/.ssdf-requirements"
   on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes -r $ROOT/opt/src.new/.requirements/$venv"
 done
+
+# Kept out of the venvs, so its pins cannot fight with theirs.
+if ((${#STALE[@]})); then
+  STAGE=installing
+  read -r venv _ <<<"${STALE[0]}"
+  on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes --target $ROOT/opt/src.new/.build -r $ROOT/opt/src.new/.requirements/build"
+fi
 
 echo "=== [$CTID] swap /opt/src ==="
 STAGE=swapping
@@ -276,10 +286,10 @@ for entry in "${STALE[@]}"; do
   read -r venv hash members <<<"$entry"
   editable=()
   for s in $members; do editable+=(-e "$ROOT/opt/src/$s"); done
-  guest "$ROOT/opt/$venv" "$hash" "${editable[@]}" <<'EOS'
+  guest "$ROOT/opt/$venv" "$hash" "$ROOT/opt/src/.build" "${editable[@]}" <<'EOS'
 set -e
-venv=$1 hash=$2; shift 2
-"$venv/bin/pip" install -q --no-deps "$@" </dev/null
+venv=$1 hash=$2 build=$3; shift 3
+PIP_NO_INDEX=1 PYTHONPATH=$build "$venv/bin/pip" install -q --no-deps --no-build-isolation "$@" </dev/null
 echo "$hash" >"$venv/.ssdf-requirements"
 EOS
 done

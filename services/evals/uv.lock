@@ -1603,6 +1603,12 @@ requires-dist = [
 ]
 provides-extras = ["dev"]
 
+[package.metadata.requires-dev]
+build = [
+    { name = "editables" },
+    { name = "hatchling" },
+]
+
 [[package]]
 name = "ssdf-evals"
 version = "0.2.0"
