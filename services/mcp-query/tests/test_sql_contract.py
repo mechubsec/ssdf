@@ -48,6 +48,7 @@ from ssdf_mcp_query.builders import (  # noqa: E402
     build_query_flows,
     build_top_talkers,
 )
+from ssdf_mcp_query.change_impact_builders import build_candidate_pull_sql  # noqa: E402
 from ssdf_mcp_query.clickhouse import ClickHouseClient  # noqa: E402
 from ssdf_mcp_query.config import Config  # noqa: E402
 from ssdf_mcp_query.entitystore import (  # noqa: E402
@@ -69,6 +70,10 @@ from ssdf_mcp_query.graphstore import (  # noqa: E402
     build_subgraph_sql,
 )
 from ssdf_mcp_query.liveness_tools import build_recent_observer_hostnames_sql  # noqa: E402
+from ssdf_mcp_query.rule_builders import (  # noqa: E402
+    build_device_log_coverage_sql,
+    build_rule_usage_sql,
+)
 
 TENANT = "t_contract"
 
@@ -542,3 +547,49 @@ def test_severity_sql_matches_python_table(ch):
         pairs = ", ".join(f"{literal(k)}, {literal(v)}" for k, v in ext.items())
         sql = f"SELECT {SEVERITY_NUM_SQL} AS sev FROM (SELECT CAST(map({pairs}), 'Map(String, String)') AS ext)"
         assert ch.run(sql)["rows"][0]["sev"] == expected, ext
+
+
+def test_rule_queries_match_a_firewall_that_logs_its_full_name(raw, ch):
+    """PAN-OS logs `fw.example.com`; configured rules and agents say `fw`."""
+    tenant, rule = "t_contract_names", "allow-names"
+    hour = _NOW.replace(minute=0, second=0) - dt.timedelta(hours=1)
+    # The last three are other firewalls.
+    hosts = ["fw-n.example.com", "fw-n", "fw-n2.example.com", "x.fw-n.example.com", ""]
+    for table in ("events", "rule_usage_hourly"):
+        raw.command(f"DELETE FROM ssdf.{table} WHERE tenant_id = '{tenant}'")
+    raw.insert(
+        "ssdf.rule_usage_hourly",
+        [[tenant, hour, "paloalto", h, rule, 10**i, 0] for i, h in enumerate(hosts)],
+        column_names=[
+            "tenant_id",
+            "bucket_start",
+            "provider",
+            "observer_hostname",
+            "rule_name",
+            "sessions",
+            "bytes",
+        ],
+    )
+    raw.insert(
+        "ssdf.events",
+        [[hour, tenant, "paloalto", "flow_end", h, rule] for h in hosts],
+        column_names=[
+            "timestamp",
+            "tenant_id",
+            "event_provider",
+            "event_action",
+            "observer_hostname",
+            "rule_name",
+        ],
+    )
+    window = ("now-3h", "now")
+    try:
+        for device, sessions, rows in (("fw-n", 11, 2), ("fw-n.example.com", 1, 1)):
+            usage = ch.run(*build_rule_usage_sql(device, rule, *window))["rows"]
+            assert sum(int(r["sessions"]) for r in usage) == sessions
+            coverage = ch.run(*build_device_log_coverage_sql(device, *window))["rows"]
+            assert int(coverage[0]["c"]) == rows
+            pulled = ch.run(*build_candidate_pull_sql(device, [], *window))["rows"]
+            assert len(pulled) == rows
+    finally:
+        raw.command(f"DELETE FROM ssdf.events WHERE tenant_id = '{tenant}'")

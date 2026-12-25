@@ -7,6 +7,12 @@ from .timeparse import parse_time
 
 HISTORY_MAX_LIMIT = 500
 
+# Configured rules name a firewall `fw`; PAN-OS logs its full name, `fw.example.com`.
+OBSERVER_IS_DEVICE = (
+    "(observer_hostname = {device:String} "
+    "OR startsWith(observer_hostname, concat({device:String}, '.')))"
+)
+
 
 def _window_params(since, until) -> dict:
     since_dt = parse_time(since) if since else parse_time("now-24h")
@@ -28,7 +34,7 @@ def build_rule_usage_sql(device_name: str, rule_name: str, since=None, until=Non
         "SELECT bucket_start, provider, observer_hostname, rule_name, "
         "sum(sessions) AS sessions, sum(bytes) AS bytes "
         "FROM ssdf.rule_usage_hourly FINAL "
-        "WHERE observer_hostname = {device:String} AND rule_name = {rule:String} "
+        f"WHERE {OBSERVER_IS_DEVICE} AND rule_name = {{rule:String}} "
         "AND bucket_start >= parseDateTimeBestEffort({since:String}) "
         "AND bucket_start < parseDateTimeBestEffort({until:String}) "
         "GROUP BY bucket_start, provider, observer_hostname, rule_name "
@@ -57,7 +63,7 @@ def build_device_log_coverage_sql(device_name: str, since, until):
     sql = (
         "SELECT min(bucket_start) AS min_bucket, max(bucket_start) AS max_bucket, "
         "count() AS c FROM ssdf.rule_usage_hourly FINAL "
-        "WHERE observer_hostname = {device:String} "
+        f"WHERE {OBSERVER_IS_DEVICE} "
         "AND bucket_start >= parseDateTimeBestEffort({since:String}) "
         "AND bucket_start < parseDateTimeBestEffort({until:String})"
     )
