@@ -25,6 +25,7 @@
 - 702 and 703 share one venv, `/opt/ssdf-mcp` (common, policy, mcp-query). 704 has one venv per service, `/opt/ssdf-<service>`, each with common.
 - Ten or more source and lock files on 702 and on 703 are behind `main`. 704's source matches; its lock files and two `pyproject.toml` files do not.
 - `ssdf-archiver` and `ssdf-checkpoint` (service and timer) run on 702 but are not in the repo.
+- The repo's two MCP units set `CH_HOST` to a placeholder address, because the repo is public. `EnvironmentFile` overrides `Environment`, but 702 and 703 don't set `CH_HOST` there yet.
 - 704 has `runtime-max.conf` drop-ins. The repo's units already set `TimeoutStartSec`, so they are redundant.
 - All 28 migrations were run on an empty ClickHouse 26.9 and compared with live. Two runner defects showed up (Task 1). Live matches, apart from 029 and one database user that a later pull request adds to the repo.
 
@@ -75,14 +76,14 @@ The table, as bash functions at the top of the file:
 Deploy, in this order:
 
 1. Fetch `origin`. Refuse (exit 2) a commit that is not an ancestor of `origin/main`.
-2. Read `migration_file` from `ssdf.migrations_applied` on 701. Refuse if a numbered migration in the commit is missing from it, or if the query fails.
+2. Read `migration_file` from `ssdf.migrations_applied` on 701. Refuse if a numbered migration in the commit is missing from it, or if the query fails. Refuse if a unit to be installed names an `EnvironmentFile` that the guest lacks, or sets a variable to a placeholder address or host that this file doesn't override.
 3. Extract `git archive <commit>` for the guest's services into `/opt/src.new`, and write `REVISION`. The working tree is never read.
 4. For each venv: `uv export --locked --no-dev --no-emit-project --no-emit-local` from the archived tree, locally. If its hash plus the hash of the services' `pyproject.toml` files differs from `<venv>/.ssdf-requirements`, run `pip install --require-hashes -r` on the guest. Record the new hash only after success.
 5. Swap: remove `/opt/src.prev`, rename `/opt/src` to it, rename `/opt/src.new` to `/opt/src`. If a `pyproject.toml` changed, run `pip install --no-deps -e` for the venv's services.
 6. Install the guest's units, `daemon-reload`, `enable --now` its timers, restart its long-running services.
 7. Verify: each venv imports its packages; long-running services are active; on 702 and 703 the MCP edge answers 401 without a token; every timer is active. On failure print the rollback command, `deploy.sh <guest> --rev <previous REVISION>`, and exit 1.
 
-`--check` prints one line per difference: `differs|missing|extra <path>` for files in `src/`, `scripts/` and `infra/`, `pyproject.toml` and `uv.lock` (ignoring `__pycache__` and `*.egg-info`), `unit <name> differs|missing`, `drop-in <path>` for any drop-in except `edge.conf`, `timer <name> not enabled`, `env <file> lacks <NAME>` for names the example has, and `migration <file> pending`.
+`--check` prints one line per difference: `differs|missing|extra <path>` for files in `src/`, `scripts/` and `infra/`, `pyproject.toml` and `uv.lock` (ignoring `__pycache__` and `*.egg-info`), `unit <name> differs|missing`, `drop-in <path>` for any drop-in except `edge.conf`, `timer <name> not enabled`, `env <file> missing`, `env <file> lacks <NAME>` for names the example has or a unit sets to a placeholder, and `migration <file> pending`.
 
 - [ ] **Step 1: Write the test harness.** Fixtures put `ssh`, `pct`, `systemctl`, `pip` and `clickhouse-client` stubs first on `PATH`. `ssh` runs its command locally, `pct exec <id> --` runs the rest, and the others log their arguments. `SSDF_DEPLOY_ROOT` (default empty) prefixes every guest path, so a temp directory stands in for the guest. The repo under test is a temp clone with its own `origin`.
 - [ ] **Step 2: Write the failing tests:** the five named in Review Focus, plus `test_refuses_a_commit_not_on_main`, `test_pending_migration_blocks_the_deploy`, `test_check_changes_nothing` (temp guest is byte-identical before and after, no stub logged a mutating call), `test_check_is_clean_after_a_deploy` (exit 0), `test_env_check_prints_names_only` (a value placed in the fake `ENV.local` never appears in the output).
@@ -113,7 +114,7 @@ Each step stops the rollout if its check fails.
 
 - [ ] **Step 1: Repeat the schema comparison.** Only `029`, `migrations_applied` and the one user may differ.
 - [ ] **Step 2: Baseline.** On 701, run `run_migrations.py --baseline 028`, then a plain run with a new `DRIFT_PW` to apply 029. Pass: a second plain run prints `All migrations already applied`.
-- [ ] **Step 3: Deploy 703**, then **702**. Pass on 702: a tool call by an existing client is audited, and `ssdf-checkpoint.service` succeeds for every chain. The repo's units set `MCP_AUDIT_REQUIRED=1`, so a server without a working audit login refuses to start: roll back if that happens.
+- [ ] **Step 3: Add `CH_HOST`** to `/etc/ssdf-mcp/secrets.env` on 703 and 702. **Deploy 703**, then **702**. Pass on 702: a tool call by an existing client is audited, and `ssdf-checkpoint.service` succeeds for every chain. The repo's units set `MCP_AUDIT_REQUIRED=1`, so a server without a working audit login refuses to start: roll back if that happens.
 - [ ] **Step 4: Set new passwords** for `ssdf_ruleusage` and `ssdf_flowtuples` (no query by either is on record) and write `/etc/ssdf-rule-usage/ENV.local` and `/etc/ssdf-flow-tuples/ENV.local`, mode 600, on 704.
 - [ ] **Step 5: Deploy 704**, remove the five `runtime-max.conf` drop-ins, and reload systemd. Pass: every resolver's next run succeeds.
 - [ ] **Step 6: Backfill once** with `RULE_USAGE_LOOKBACK_HOURS=720` and `FLOW_TUPLES_LOOKBACK_DAYS=30`. Both tables replace on re-insert, so a repeat is safe. If either hits a memory or time limit, use smaller windows.
