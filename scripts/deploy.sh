@@ -79,7 +79,7 @@ done
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
-REFUSED=0 SWAPPED=0 PREVIOUS=""
+REFUSED=0 SWAPPED=0 INSTALLING=0 PREVIOUS=""
 finish() {
   local rc=$?
   rm -rf "$TMP"
@@ -90,6 +90,9 @@ finish() {
     else
       echo "FAIL: no previous revision; restore /opt/src.prev on the guest by hand" >&2
     fi
+  elif ((!CHECK)); then
+    echo "FAIL: the running source is unchanged." >&2
+    ((!INSTALLING)) || echo "A venv may be partly updated: rerun, or deploy the current revision again." >&2
   fi
   exit 1
 }
@@ -113,11 +116,13 @@ SRC="$TMP/services"
 
 applied="$(ssh "$PVE_HOST" "pct exec $CH_CTID -- clickhouse-client -q \"SELECT DISTINCT migration_file FROM ssdf.migrations_applied\"" </dev/null)" ||
   refuse "cannot read ssdf.migrations_applied on $CH_CTID"
+listing="$(git -C "$REPO_ROOT" ls-tree --name-only "$COMMIT" infra/clickhouse/)"
+migrations="$(grep '^[0-9].*_.*\.sql$' <<<"${listing//infra\/clickhouse\//}")" ||
+  refuse "$COMMIT has no numbered migrations"
 pending=()
 while read -r file; do
   grep -qxF -- "$file" <<<"$applied" || pending+=("$file")
-done < <(git -C "$REPO_ROOT" ls-tree --name-only "$COMMIT" infra/clickhouse/ |
-  sed 's|.*/||' | grep '^[0-9].*_.*\.sql$')
+done <<<"$migrations"
 
 # ---- units and their environment ---------------------------------------------
 
@@ -179,6 +184,11 @@ if ((CHECK)); then
          !(path in want) { print "extra " path; next }
          { if (want[path] != $1) print "differs " path; delete want[path] }
          END { for (f in want) print "missing " f }' "$TMP/want" "$TMP/have"
+    guest "$ROOT/opt/src" "${SERVICES[@]}" REVISION .verified .requirements <<'EOS'
+cd "$1" 2>/dev/null || exit 0; shift
+shopt -s dotglob nullglob
+for entry in *; do printf '%s\n' "$@" | grep -qxF -- "$entry" || echo "extra $entry"; done
+EOS
     guest "$ROOT" "${#UNITS[@]}" "${sums[@]}" "${TIMERS[@]}" <<'EOS'
 root=$1 count=$2; shift 2
 dir=$root/etc/systemd/system
@@ -190,7 +200,7 @@ for ((i = 0; i < count; i++)); do
   done
   shift 2
 done
-for timer; do systemctl is-enabled --quiet "$timer" || echo "timer $timer not enabled"; done
+for timer; do systemctl is-enabled --quiet "$timer" </dev/null || echo "timer $timer not enabled"; done
 EOS
     env_problems "${BLOCK[@]}" "${EXPECTED[@]}" | sort -u
     for file in "${pending[@]}"; do echo "migration $file pending"; done
@@ -217,7 +227,8 @@ for entry in "${VENVS[@]}"; do
   (cd "$SRC/${members[-1]}" &&
     uv export -q --locked --no-dev --no-emit-project --no-emit-local) >"$SRC/.requirements/$venv"
   hash="$( (cd "$SRC" && cat ".requirements/$venv" "${members[@]/%//pyproject.toml}") | sha256sum | cut -d' ' -f1)"
-  recorded="$(on_guest cat "$ROOT/opt/$venv/.ssdf-requirements" 2>/dev/null)" || recorded=""
+  # shellcheck disable=SC2016  # expands on the guest
+  recorded="$(guest "$ROOT/opt/$venv/.ssdf-requirements" <<<'[ ! -e "$1" ] || cat "$1"')"
   [[ "$hash" == "$recorded" ]] || STALE+=("$venv $hash ${members[*]}")
 done
 on_guest "rm -rf $ROOT/opt/src.new"
@@ -228,19 +239,31 @@ tar -C "$SRC" --owner=0 --group=0 -c . | ssh "$PVE_HOST" "pct exec $CTID -- tar 
 for entry in "${STALE[@]}"; do
   read -r venv _ <<<"$entry"
   echo "=== [$CTID] install dependencies into /opt/$venv ==="
+  INSTALLING=1
+  on_guest "rm -f $ROOT/opt/$venv/.ssdf-requirements"
   on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes -r $ROOT/opt/src.new/.requirements/$venv"
 done
 
 echo "=== [$CTID] swap /opt/src ==="
-PREVIOUS="$(on_guest cat "$ROOT/opt/src/REVISION" 2>/dev/null)" || PREVIOUS=""
 SWAPPED=1
-guest "$ROOT/opt" <<'EOS'
+# src.prev must stay the last good tree: a src without .verified is our own failed
+# deploy (reproducible from git) unless it predates REVISION. Prints src.prev's SHA.
+PREVIOUS="$(
+  guest "$ROOT/opt" <<'EOS'
 set -e
 cd "$1"
-rm -rf src.prev
-[ ! -e src ] || mv src src.prev
+rm -rf src.failed
+if [ -e src/REVISION ] && [ ! -e src/.verified ]; then
+  mv src src.failed
+elif [ -e src ]; then
+  rm -rf src.prev
+  mv src src.prev
+fi
 mv src.new src
+rm -rf src.failed
+[ ! -e src.prev/REVISION ] || cat src.prev/REVISION
 EOS
+)"
 
 # Editable installs are only redone for a venv whose dependencies or pyproject moved.
 for entry in "${STALE[@]}"; do
@@ -250,7 +273,7 @@ for entry in "${STALE[@]}"; do
   guest "$ROOT/opt/$venv" "$hash" "${editable[@]}" <<'EOS'
 set -e
 venv=$1 hash=$2; shift 2
-"$venv/bin/pip" install -q --no-deps "$@"
+"$venv/bin/pip" install -q --no-deps "$@" </dev/null
 echo "$hash" >"$venv/.ssdf-requirements"
 EOS
 done
@@ -262,9 +285,9 @@ set -e
 root=$1 service=$2 count=$3; shift 3
 timers=("${@:1:count}"); shift "$count"
 for unit; do install -m 644 "$root/opt/src/$unit" "$root/etc/systemd/system/"; done
-systemctl daemon-reload
-[ "$count" = 0 ] || systemctl enable --now "${timers[@]}"
-[ -z "$service" ] || systemctl restart "$service"
+systemctl daemon-reload </dev/null
+[ "$count" = 0 ] || systemctl enable --now "${timers[@]}" </dev/null
+[ -z "$service" ] || systemctl restart "$service" </dev/null
 EOS
 
 echo "=== [$CTID] verify ==="
@@ -278,15 +301,16 @@ root=$1 service=$2 port=$3; shift 3
 if [ -n "$service" ]; then
   ip=$(hostname -I | awk '{print $1}')
   for _ in $(seq 1 15); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$root/etc/nginx/ssdf/ssdf-ca.crt" "https://$ip:$port/mcp" || true)
+    code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$root/etc/nginx/ssdf/ssdf-ca.crt" "https://$ip:$port/mcp" </dev/null || true)
     [ "$code" != 000 ] && [ "$code" != 502 ] && break
     sleep 1
   done
   [ "$code" = 401 ] || { echo "FAIL: https://$ip:$port/mcp -> $code (expected 401)" >&2; exit 1; }
-  systemctl is-active --quiet "$service" || { echo "FAIL: $service is not active" >&2; exit 1; }
+  systemctl is-active --quiet "$service" </dev/null || { echo "FAIL: $service is not active" >&2; exit 1; }
 fi
 for timer; do
-  systemctl is-active --quiet "$timer" || { echo "FAIL: $timer is not active" >&2; exit 1; }
+  systemctl is-active --quiet "$timer" </dev/null || { echo "FAIL: $timer is not active" >&2; exit 1; }
 done
 EOS
+on_guest "touch $ROOT/opt/src/.verified"
 echo "done: guest $CTID runs $COMMIT"

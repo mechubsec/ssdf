@@ -14,20 +14,55 @@ REPO = Path(__file__).resolve().parents[3]
 UNIT_GLOBS = ("services/*/infra/*.service", "services/*/infra/*.timer")
 SECRET = "s3cr3t-value-never-printed"
 
+# The stubs exit non-zero on a wrong host, guest id, path or URL, and the ones run from
+# a `bash -s` script drain stdin, as a careless real command would eat the rest of it.
 STUBS = {
-    "ssh": 'shift; exec bash -c "$*"',
-    "pct": 'shift 3; exec "$@"',
-    "systemctl": """echo "systemctl $*" >>"$STATE/log"
+    "ssh": """[ "$1" = root@pve2.example.com ] || exit 9
+[[ -z ${SSH_FAIL:-} || "$*" != *$SSH_FAIL* ]] || exit 255
+shift; exec bash -c "$*"
+""",
+    "pct": """want=$GUEST; [ "$4" != clickhouse-client ] || want=701
+[[ $1 == exec && $2 == "$want" && $3 == -- ]] || exit 9
+shift 3; exec "$@"
+""",
+    "systemctl": """cat >/dev/null
+echo "systemctl $*" >>"$STATE/log"
 case $1 in
   enable) shift; for u; do [[ $u == --* ]] || echo "$u" >>"$STATE/enabled"; done ;;
   is-enabled) grep -qx -- "${@: -1}" "$STATE/enabled" 2>/dev/null ;;
+  is-active) ! grep -qx -- "${@: -1}" "$STATE/inactive" 2>/dev/null ;;
+  restart) [ ! -e "$STATE/restart_fails" ] ;;
 esac""",
-    "clickhouse-client": '[ ! -e "$STATE/ch_down" ] && cat "$STATE/applied"',
-    "curl": 'printf %s "${FAKE_HTTP:-401}"',
-    "hostname": "echo 10.0.0.1",
-    "uv": "echo requests==1.0",
+    "clickhouse-client": """[[ $2 == "SELECT DISTINCT migration_file FROM ssdf.migrations_applied" ]] || exit 9
+[ ! -e "$STATE/ch_down" ] && cat "$STATE/applied"
+""",
+    "curl": """cat >/dev/null
+port=30032; [ "$GUEST" != 703 ] || port=30033
+[[ ${@: -1} == "https://10.0.0.1:$port/mcp" ]] || exit 9
+[[ "$*" == *"--cacert $SSDF_DEPLOY_ROOT/etc/nginx/ssdf/ssdf-ca.crt "* ]] || exit 9
+printf %s "${FAKE_HTTP:-401}"
+""",
+    "hostname": '[ "$1" = -I ] && echo 10.0.0.1',
+    "uv": '[ ! -e "$STATE/uv_fails" ] && echo requests==1.0',
+    "git": """[[ -z ${GIT_FAIL:-} || "$*" != *$GIT_FAIL* ]] || exit 128
+exec REAL_GIT "$@"
+""".replace("REAL_GIT", shutil.which("git")),
 }
-PIP = 'echo "pip $*" >>"$STATE/log"; [ ! -e "$STATE/pip_fails" ]'
+PIP = """cat >/dev/null
+echo "pip $*" >>"$STATE/log"
+venv=${0%/bin/pip} prev=
+for arg; do
+  case $prev in
+    -r) [[ $arg == "${venv%/*}/src.new/.requirements/${venv##*/}" && -f $arg ]] || exit 9 ;;
+    -e) [ -f "$arg/pyproject.toml" ] || exit 9 ;;
+  esac
+  prev=$arg
+done
+[ ! -e "$STATE/pip_fails" ]"""
+# Every imported name must be a package in the tree that was just deployed.
+PYTHON = """[[ $1 == -c && $2 == "import "* ]] || exit 9
+names=${2#import }
+for name in ${names//,/ }; do compgen -G "${0%/*/bin/python}/src/*/src/$name" >/dev/null || exit 1; done"""
 
 
 def write(path: Path, text: str, mode: int = 0o644) -> None:
@@ -82,8 +117,12 @@ class Lab:
         (self.guest / "opt").mkdir()
         services = ("entity", "topo", "health", "policy", "public-metrics")
         for venv in ("mcp", *services):
-            write(self.guest / f"opt/ssdf-{venv}/bin/pip", f"#!/bin/sh\n{PIP}\n", 0o755)
-            write(self.guest / f"opt/ssdf-{venv}/bin/python", "#!/bin/sh\n", 0o755)
+            write(self.guest / f"opt/ssdf-{venv}/bin/pip", f"#!/usr/bin/env bash\n{PIP}\n", 0o755)
+            write(
+                self.guest / f"opt/ssdf-{venv}/bin/python",
+                f"#!/usr/bin/env bash\n{PYTHON}\n",
+                0o755,
+            )
         for env in ("ssdf-mcp/secrets.env", "ssdf-archiver/archiver.env"):
             write(self.guest / "etc" / env, f"CH_HOST={SECRET}")  # no final newline
         write(self.guest / "etc/ssdf-checkpoint/checkpoint.env", f"CH_HOST={SECRET}\n")
@@ -99,8 +138,10 @@ class Lab:
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "STATE": str(self.state),
             "SSDF_DEPLOY_ROOT": str(self.guest),
+            "GUEST": args[0] if args else "",
             **env,
         }
+        full_env.pop("PVE_HOST_SSH", None)
         return subprocess.run(
             [str(self.repo / "scripts/deploy.sh"), *args],
             env=full_env,
@@ -130,6 +171,9 @@ class Lab:
             )
             for p in self.guest.rglob("*")
         }
+
+    def revision(self, tree: str = "src") -> str:
+        return (self.guest / "opt" / tree / "REVISION").read_text().strip()
 
     def log(self) -> str:
         path = self.state / "log"
@@ -167,8 +211,7 @@ def test_deploy_puts_the_commit_on_the_guest(lab):
 
 def test_failed_install_leaves_the_old_source(lab):
     lab.deploy("702")
-    recorded = (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").read_text()
-    old_revision = (lab.guest / "opt/src/REVISION").read_text()
+    previous = lab.revision()
     pyproject = (lab.repo / "services/mcp-query/pyproject.toml").read_text()
     lab.commit("services/mcp-query/pyproject.toml", pyproject + "\n# new dependency\n")
     (lab.state / "pip_fails").touch()
@@ -176,9 +219,84 @@ def test_failed_install_leaves_the_old_source(lab):
     result = lab.run("702")
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert (lab.guest / "opt/src/REVISION").read_text() == old_revision
+    assert "running source is unchanged" in result.stderr
+    assert "partly updated" in result.stderr
+    assert lab.revision() == previous
     assert "# new dependency" not in (lab.guest / "opt/src/mcp-query/pyproject.toml").read_text()
-    assert (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").read_text() == recorded
+    # The venv may be half installed, so even the old revision must run pip again.
+    assert not (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").exists()
+    (lab.state / "pip_fails").unlink()
+    (lab.state / "log").unlink()
+    lab.deploy("702", "--rev", previous)
+    assert "pip install -q --require-hashes -r" in lab.log()
+
+
+@pytest.mark.parametrize(
+    "failure", [{"SSH_FAIL": ".ssdf-requirements"}, {"SSH_FAIL": "src.new"}, {}]
+)
+def test_failure_before_the_swap_says_the_source_is_unchanged(lab, failure):
+    lab.deploy("702")
+    previous = lab.revision()
+    lab.commit("services/mcp-query/src/new.py", "x = 1\n")
+    if not failure:
+        (lab.state / "uv_fails").touch()
+    (lab.state / "log").unlink()
+
+    result = lab.run("702", **failure)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "running source is unchanged" in result.stderr
+    assert "partly updated" not in result.stderr
+    assert lab.revision() == previous
+    assert lab.log() == ""
+
+
+@pytest.mark.parametrize("retry_commits_again", [False, True])
+def test_a_retry_keeps_the_last_good_tree(lab, retry_commits_again):
+    lab.deploy("702")
+    good = lab.revision()
+    lab.commit("services/mcp-query/src/b.py", "x = 1\n")
+    assert lab.run("702", FAKE_HTTP="200").returncode == 1
+    if retry_commits_again:
+        lab.commit("services/mcp-query/src/c.py", "x = 1\n")
+
+    result = lab.run("702", FAKE_HTTP="200")
+
+    assert result.returncode == 1
+    assert f"deploy.sh 702 --rev {good}" in result.stderr
+    assert lab.revision("src.prev") == good
+    assert not (lab.guest / "opt/src.failed").exists()
+
+
+def test_a_hand_copied_tree_is_kept_as_previous(lab):
+    write(lab.guest / "opt/src/mcp-query/hand.py", "x = 1\n")
+    result = lab.run("702", FAKE_HTTP="200")
+    assert result.returncode == 1
+    assert "by hand" in result.stderr
+    assert (lab.guest / "opt/src.prev/mcp-query/hand.py").is_file()
+
+
+@pytest.mark.parametrize(
+    ("flag", "text"),
+    [("restart_fails", ""), ("inactive", "ssdf-archiver.timer\n")],
+)
+def test_failure_after_the_swap_prints_the_rollback(lab, flag, text):
+    lab.deploy("702")
+    previous = lab.revision()
+    lab.commit("services/mcp-query/src/new.py", "x = 1\n")
+    write(lab.state / flag, text)
+
+    result = lab.run("702")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"deploy.sh 702 --rev {previous}" in result.stderr
+    assert not (lab.guest / "opt/src/.verified").exists()
+
+
+@pytest.mark.parametrize("guest", ["703", "704"])
+def test_every_guest_deploys(lab, guest):
+    lab.deploy(guest)
+    assert (lab.guest / "opt/src/.verified").is_file()
 
 
 def test_failed_verification_prints_the_rollback(lab):
@@ -208,6 +326,20 @@ def test_local_edits_are_not_shipped(lab):
 def test_refuses_a_commit_not_on_main(lab):
     branch = lab.commit("services/mcp-query/src/branch.py", "x = 1\n", push=False)
     assert_refused(lab, "not on origin/main", "702", "--rev", branch)
+
+
+def test_failing_migration_listing_stops_the_deploy(lab):
+    before = lab.snapshot()
+    result = lab.run("702", GIT_FAIL="ls-tree")
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert lab.snapshot() == before
+
+
+def test_commit_without_migrations_is_refused(lab):
+    git(lab.repo, "rm", "-q", "infra/clickhouse/[0-9]*.sql")
+    git(lab.repo, "commit", "-qm", "drop migrations")
+    publish(lab.repo)
+    assert_refused(lab, "no numbered migrations")
 
 
 def test_unreachable_database_blocks_the_deploy(lab):
@@ -257,6 +389,8 @@ def test_check_lists_extra_files(lab):
     drop_in = "etc/systemd/system/ssdf-mcp-query.service.d/hand.conf"
     write(lab.guest / drop_in, "[Service]\n")
     (lab.state / "enabled").write_text("ssdf-checkpoint.timer\n")
+    write(lab.guest / "opt/src/.hidden-note", "x\n")
+    write(lab.guest / "opt/src/topo/old.py", "x\n")
 
     result = lab.run("702", "--check")
 
@@ -270,6 +404,8 @@ def test_check_lists_extra_files(lab):
             "unit ssdf-checkpoint.timer missing",
             f"drop-in /{drop_in}",
             "timer ssdf-archiver.timer not enabled",
+            "extra .hidden-note",
+            "extra topo",
         ]
     )
 
