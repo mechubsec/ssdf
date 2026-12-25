@@ -104,8 +104,9 @@ onboarding per vendor, see [`onboarding/`](onboarding).
 | 516 | UDP | UniFi | CEF |
 | 517 | UDP | Proxmox host syslog | pve auth + admin actions via rsyslog |
 | 518 | UDP | Junos system syslog | commits, rollbacks, logins — `system syslog host` |
+| 519 | TCP/UDP | OPNsense firewall log (`filterlog`) | shares the generic host-log port |
 
-All five are device telemetry over UDP: high volume, and losing an individual
+All are device telemetry, mostly over UDP: high volume, and losing an individual
 record is tolerable.
 
 ### The MCP control-plane audit trail does not arrive here
