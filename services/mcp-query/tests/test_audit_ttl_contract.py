@@ -24,7 +24,10 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import os
+import sys
 import time
+import uuid
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +38,9 @@ pytest.importorskip("cryptography")
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import checkpoint_audit  # noqa: E402
 from ssdf_mcp_query.audit_chain import compute_row_hash  # noqa: E402
 from ssdf_mcp_query.checkpoint_verify import (  # noqa: E402
     Checkpoint,
@@ -237,3 +243,29 @@ def test_ttl_expiry_closes_without_a_checkpoint_but_opens_with_one(raw):
         keyring={fingerprint: verifying_key},
     )
     assert issues_with_checkpoint == []
+
+
+def test_archive_query_returns_old_evidence_but_not_old_sovereign(raw):
+    ddl = Path(__file__).resolve().parents[3] / "infra/clickhouse/023_audit_evidence.sql"
+    create = ddl.read_text().split("CREATE TABLE IF NOT EXISTS ssdf.audit_evidence", 1)[1]
+    raw.command(f"CREATE TABLE IF NOT EXISTS ssdf.audit_evidence{create.split(';', 1)[0]}")
+
+    now = dt.datetime.now(dt.timezone.utc)
+    marker = uuid.uuid4().hex  # keeps this run's rows apart from any already there
+    rows = [
+        dict(
+            _row(i, now - dt.timedelta(days=200), ""),
+            principal=marker,
+            tier=tier,
+            args=f'{{"server_id":"{marker}"}}',
+        )
+        for i, tier in enumerate(["evidence", "sovereign"])
+    ]
+    raw.insert(
+        "ssdf.audit_evidence", [[row[c] for c in _COLUMNS] for row in rows], column_names=_COLUMNS
+    )
+
+    by_chain = checkpoint_audit.fetch_evidence_rows_by_chain(raw, now)
+
+    returned = [r["tier"] for chain in by_chain.values() for r in chain if r["principal"] == marker]
+    assert returned == ["evidence"]

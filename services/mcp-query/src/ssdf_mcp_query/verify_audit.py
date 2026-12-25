@@ -56,9 +56,10 @@ Finding types (the ``type`` field of each reported issue):
   share this type (the third: an evidence row found only in the archive while
   still too young to have expired from ``ssdf.audit``, see ``chain_inputs``):
   (1) the checkpoint being used as an anchor is itself not old enough that
-  the rows it stands in for could have legitimately expired (see ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the
-  bridge walk had to traverse to reach that anchor has a ``ts`` newer than
-  the TTL schedule would allow for a row no longer in ``ssdf.audit`` (see
+  the rows it stands in for could have legitimately expired (see
+  ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the bridge
+  walk had to traverse to reach that anchor has a ``ts`` newer than the TTL
+  schedule would allow for a row no longer in ``ssdf.audit`` (see
   ``_anchor_dangling_hash``) — the bridge still succeeds and no data is
   lost, but the row left the live table earlier than its normal retention
   age, which is itself worth surfacing (a misconfigured retention job, or an
@@ -830,6 +831,10 @@ def _fetch_rows(config) -> list[dict]:
 # deployment can anchor while keeping the query's result set small.
 _EVIDENCE_BRIDGE_LOOKBACK_DAYS = 120
 
+# Evidence chains are verified from genesis (chain_inputs), so their archived
+# rows are never cut off; only bridge material for other tiers is windowed.
+ARCHIVE_WHERE = "tier = 'evidence' OR ts >= {since:DateTime64(3)}"
+
 
 def bridge_window_start(
     now: dt.datetime, checkpoints: Iterable[Checkpoint], keyring: dict[str, bytes] | None
@@ -864,14 +869,14 @@ def bridge_window_start(
 
 
 def _fetch_evidence_rows(config, since: dt.datetime) -> dict[tuple[str, str], list[dict]]:
-    """This chain's evidence-tier rows available as bridge material, grouped
-    the same way as ``_fetch_rows``. Requires ``ssdf_audit_verify`` to hold
-    SELECT on ``ssdf.audit_evidence`` (022_audit_checkpoints.sql /
-    023_audit_evidence.sql)."""
+    """Each chain's archived rows (``ARCHIVE_WHERE``): all of an evidence
+    chain's, recent bridge material for the rest, grouped by ``group_key``.
+    Requires ``ssdf_audit_verify`` to hold SELECT on ``ssdf.audit_evidence``
+    (022_audit_checkpoints.sql / 023_audit_evidence.sql)."""
     client = _make_client(config)
     res = client.query(
         f"SELECT {', '.join(_VERIFY_COLUMNS)} FROM ssdf.audit_evidence "
-        "WHERE ts >= {since:DateTime64(3)} ORDER BY ts ASC",
+        f"WHERE {ARCHIVE_WHERE} ORDER BY ts ASC",
         parameters={"since": since},
     )
     by_chain: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -941,16 +946,22 @@ def main() -> int:
     # not just `by_chain`'s keys. A chain whose rows were all removed from
     # ssdf.audit has no entry in `by_chain` at all, and skipping it here
     # would skip verify_tier()'s checkpoint-head check for it too.
+    # An evidence chain may survive only in the archive.
     all_chains = set(by_chain) | set(checkpoints_by_chain)
+    all_chains |= {chain for chain in evidence_by_chain if chain[0] == "evidence"}
     for tier, server_id in sorted(all_chains):
-        chain_rows = by_chain.get((tier, server_id), [])
+        chain = (tier, server_id)
+        chain_rows, bridge_rows, input_issues = chain_inputs(
+            chain, by_chain.get(chain, []), evidence_by_chain.get(chain, []), now
+        )
         issues, attested_ts = verify_tier_detailed(
             chain_rows,
-            checkpoints=checkpoints_by_chain.get((tier, server_id), []),
-            bridge_rows=evidence_by_chain.get((tier, server_id), []),
+            checkpoints=checkpoints_by_chain.get(chain, []),
+            bridge_rows=bridge_rows,
             keyring=keyring,
             now=now,
         )
+        issues = input_issues + issues
         # An evidence row with no usable writer cannot be chained to anything,
         # so it is reported rather than quietly folded into the tier bucket.
         issues.extend(issue for row in chain_rows if (issue := writer_issue(row)))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -1011,3 +1012,103 @@ def test_report_counts_distinct_chains_not_inserted_rows():
     row = {"tier": "sovereign", "server_id": "", "row_count": 0, "head_row_hash": "ab" * 32}
     result = checkpoint_audit.RunResult(inserted=[row, {**row, "row_count": 3}])
     assert checkpoint_audit.format_report(result, False)[-1].startswith("1 chain(s) checkpointed")
+
+
+# --- evidence chains are verified over ssdf.audit and ssdf.audit_evidence -----
+
+_UNION_NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+_EVIDENCE_CHAIN = ("evidence", "srv")
+
+
+def _evidence_rows():
+    """Five linked writer-hashed rows: 0-2 dated 100 days before now, 3-4 dated 10."""
+    rows, prev = [], ""
+    for i in range(5):
+        age = dt.timedelta(days=100 if i < 3 else 10, seconds=-i)
+        row = dict(zip(checkpoint_audit._ROW_COLUMNS, _audit_row(i, "evidence", prev)[0]))
+        row["ts"] = _UNION_NOW - age
+        row["args"] = json.dumps({"server_id": "srv"})
+        row["prev_hash"] = prev
+        row["row_hash"] = prev = "sha256:" + hashlib.sha256(f"record-{i}".encode()).hexdigest()
+        rows.append(row)
+    return rows
+
+
+def _as_tuples(rows):
+    return [tuple(row[c] for c in checkpoint_audit._ROW_COLUMNS) for row in rows]
+
+
+def _evidence_run(monkeypatch, live, archived, previous_head=None):
+    """Run the job; ``previous_head`` adds a signed row_count=2 checkpoint on it."""
+    key = Ed25519PrivateKey.generate()
+    keyring = _keyring(key.public_key().public_bytes_raw())
+    signer = _real_signer(key)
+    checkpoint_rows = []
+    if previous_head is not None:
+        previous = signer(
+            "binary",
+            "key",
+            {
+                "tier": "evidence",
+                "server_id": "srv",
+                "row_count": 2,
+                "head_row_hash": previous_head,
+                "checkpoint_ts": "2026-09-20T00:00:00.000Z",
+            },
+        )
+        checkpoint_rows.append(tuple(previous[c] for c in checkpoint_audit._CHECKPOINT_COLUMNS))
+    client = _FakeClient(
+        audit_rows=_as_tuples(live),
+        checkpoint_rows=checkpoint_rows,
+        evidence_rows=_as_tuples(archived),
+    )
+    monkeypatch.setattr(checkpoint_audit, "sign_checkpoint", signer)
+    result = checkpoint_audit.run(client, "binary", "key", now=_UNION_NOW, keyring=keyring)
+    return client, result
+
+
+def _assert_evidence_signed(client, result, head):
+    assert result.skipped == []
+    assert len(client.inserted) == 1
+    (inserted,) = result.inserted
+    assert (inserted["row_count"], inserted["head_row_hash"]) == (5, head)
+
+
+def _assert_evidence_refused(client, result):
+    assert client.inserted == []
+    assert result.skipped == [_EVIDENCE_CHAIN]
+
+
+def test_run_checkpoints_an_evidence_chain_whose_genesis_is_archived(monkeypatch):
+    full = _evidence_rows()
+    client, result = _evidence_run(monkeypatch, full[3:], full[:3])
+    _assert_evidence_signed(client, result, full[-1]["row_hash"])
+
+
+def test_run_continues_from_a_checkpoint_whose_head_is_archived(monkeypatch):
+    full = _evidence_rows()
+    client, result = _evidence_run(
+        monkeypatch, full[3:], full[:3], previous_head=full[1]["row_hash"]
+    )
+    _assert_evidence_signed(client, result, full[-1]["row_hash"])
+
+
+def test_run_refuses_an_evidence_chain_with_a_missing_archived_row(monkeypatch):
+    full = _evidence_rows()
+    client, result = _evidence_run(monkeypatch, full[3:], [full[0], full[2]])
+    _assert_evidence_refused(client, result)
+
+
+def test_run_refuses_when_live_and_archived_copies_differ(monkeypatch):
+    full = _evidence_rows()
+    edited = dict(full[2], principal="someone-else")
+    client, result = _evidence_run(monkeypatch, full[2:], full[:2] + [edited])
+    _assert_evidence_refused(client, result)
+
+
+def test_run_refuses_an_evidence_chain_with_a_young_archive_only_row(monkeypatch):
+    """Row 3 is 10 days old and already gone from ssdf.audit: deleted early or
+    forged, so premature_truncation from chain_inputs blocks signing."""
+    full = _evidence_rows()
+    client, result = _evidence_run(monkeypatch, full[4:], full[:4])
+    _assert_evidence_refused(client, result)

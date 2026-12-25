@@ -1570,3 +1570,27 @@ def test_deleting_the_archived_prefix_up_to_an_old_checkpoint_is_reported():
 def test_other_tiers_keep_the_bridge_path():
     live, archived = _chain(2), _chain(1)
     assert chain_inputs(("sovereign", ""), live, archived, _UNION_NOW) == (live, archived, [])
+
+
+def test_a_chain_with_only_archived_rows_is_verified(monkeypatch, capsys):
+    from ssdf_mcp_query import verify_audit
+
+    ts0 = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=100)
+    full = _writer_hashed_evidence_chain(3, "srv", ts0)
+
+    class _Config:
+        ch_audit_verify_password = "pw"
+        ch_checkpoint_verify_key_paths = ()
+
+    monkeypatch.setattr(verify_audit, "load_config", lambda: _Config())
+    monkeypatch.setattr(verify_audit, "_fetch_rows", lambda config: [])
+    monkeypatch.setattr(verify_audit, "_fetch_checkpoints", lambda config: {})
+    monkeypatch.setattr(
+        verify_audit,
+        "_fetch_evidence_rows",
+        lambda config, now: {("evidence", "srv"): [full[0], full[2]]},
+    )
+    monkeypatch.setattr(verify_audit, "_load_verifying_keyring", lambda config: None)
+
+    assert verify_audit.main() == 1
+    assert "missing_predecessor" in capsys.readouterr().out

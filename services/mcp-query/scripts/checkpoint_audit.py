@@ -93,7 +93,13 @@ from ssdf_mcp_query.checkpoint_verify import (
     load_verifying_keyring,
     verify_checkpoint_signature_from_keyring,
 )
-from ssdf_mcp_query.verify_audit import bridge_window_start, group_key, verify_tier
+from ssdf_mcp_query.verify_audit import (
+    ARCHIVE_WHERE,
+    bridge_window_start,
+    chain_inputs,
+    group_key,
+    verify_tier,
+)
 
 # Same shape verify_audit.py reads (_VERIFY_COLUMNS): compute_next_checkpoint
 # only needs tier/args/prev_hash/row_hash, but verify_tier's content-integrity
@@ -159,21 +165,15 @@ def fetch_rows_by_chain(client) -> dict[tuple[str, str], list[dict]]:
     return by_chain
 
 
-# How far back to read ssdf.audit_evidence for bridge material. Matches
-# verify_audit.py's own bound -- the walk only ever needs to reach from the
-# current TTL boundary to the nearest checkpoint, which under a daily
-# schedule is at most a few days.
-_EVIDENCE_BRIDGE_LOOKBACK_DAYS = 120
-
-
 def fetch_evidence_rows_by_chain(
     client,
     now: dt.datetime,
     checkpoints: Iterable[Checkpoint] = (),
     keyring: dict[str, bytes] | None = None,
 ) -> dict[tuple[str, str], list[dict]]:
-    """Each chain's evidence-tier rows available as bridge material for
-    self-verification, grouped the same way as `fetch_rows_by_chain`.
+    """Each chain's archived rows (`ARCHIVE_WHERE`) for self-verification: all
+    of an evidence chain's, recent bridge material for the rest, grouped the
+    same way as `fetch_rows_by_chain`.
     Requires `ssdf_checkpoint` to hold SELECT on `ssdf.audit_evidence`
     (022_audit_checkpoints.sql / 023_audit_evidence.sql)."""
     if now.tzinfo is None:
@@ -181,7 +181,7 @@ def fetch_evidence_rows_by_chain(
     since = bridge_window_start(now, checkpoints, keyring)
     res = client.query(
         f"SELECT {', '.join(_ROW_COLUMNS)} FROM ssdf.audit_evidence "
-        "WHERE ts >= {since:DateTime64(3)} ORDER BY ts ASC",
+        f"WHERE {ARCHIVE_WHERE} ORDER BY ts ASC",
         parameters={"since": since},
     )
     by_chain: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -479,6 +479,7 @@ def run(
     # from ssdf.audit has no entry there, and skipping it would also skip
     # the head_unreachable backstop below for it.
     all_chains = set(rows_by_chain) | set(checkpoints_by_chain) | set(bootstrap_chains)
+    all_chains |= {chain for chain in evidence_by_chain if chain[0] == "evidence"}
     for chain in sorted(all_chains):
         rows = rows_by_chain.get(chain, [])
         chain_now = now
@@ -522,20 +523,27 @@ def run(
                 f"{anchor[:16]}… is ATTESTED by the operator, not proven",
                 file=sys.stderr,
             )
+        # For evidence chains, live and archived rows together; everything
+        # below (walk, head and stray checks) must see that same set.
+        rows, bridge_rows, input_issues = chain_inputs(
+            chain, rows, evidence_by_chain.get(chain, []), chain_now
+        )
         issues = verify_tier(
             rows,
             checkpoints=checkpoints_by_chain.get(chain, []),
-            bridge_rows=evidence_by_chain.get(chain, []),
+            bridge_rows=bridge_rows,
             keyring=keyring,
             now=chain_now,
             check_freshness=False,
         )
-        # premature_truncation (the bridge-row-ts trigger) is informational:
+        # verify_tier's premature_truncation (bridge row or anchor) is informational:
         # the chain still verifies and nothing is lost, so it must not stall
         # this job the way a real integrity issue does -- the anchor failure
         # it would accompany, if any, is independently caught as
-        # missing_predecessor/unreachable below.
-        blocking_issues = [i for i in issues if i["type"] != "premature_truncation"]
+        # missing_predecessor/unreachable below. Every chain_inputs finding
+        # blocks, premature_truncation included: there it means the two tables
+        # disagree (row deleted early or forged), and signing would vouch for it.
+        blocking_issues = input_issues + [i for i in issues if i["type"] != "premature_truncation"]
         if blocking_issues:
             print(
                 f"skipping chain tier={chain[0]} server={chain[1]!r}: "

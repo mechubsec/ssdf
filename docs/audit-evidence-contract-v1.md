@@ -309,8 +309,10 @@ Evidence records participate in a hash chain **per writer**, keyed
    integrity for evidence rows rests on the writer's signed segments. The
    exemption needs both `tier = 'evidence'` and a `sha256:<hex>` row_hash, and
    writer-hashed rows are never used to bridge to a checkpoint (their
-   `prev_hash` link cannot be authenticated), so evidence chains anchor only
-   directly on a checkpoint head.
+   `prev_hash` link cannot be authenticated). Instead, evidence chains are
+   verified from genesis over `ssdf.audit` and `ssdf.audit_evidence` together,
+   and every evidence checkpoint's head must be present in one of them. This
+   holds until the archive's 410-day TTL.
 
 ### Why per writer
 
