@@ -94,7 +94,8 @@ class RuleTools:
 
     def rule_usage(self, device_name: str, rule_name: str, since=None, until=None) -> dict:
         """Hourly usage for one rule. ``log_coverage`` false means the rollup does
-        not cover the window, so 0 sessions means nothing."""
+        not cover the window, so 0 sessions means nothing; true only means it has
+        data near both ends of the window (gaps in between are not detected)."""
         since_dt = parse_time(since or "now-24h")
         until_dt = parse_time(until or "now")
         sql, params = build_rule_usage_sql(
@@ -206,6 +207,10 @@ class RuleTools:
         }
 
     def explain_rule(self, device_name: str, rule_name: str, since=None, until=None) -> dict:
+        """One rule's config, history, usage and unused verdict. With no
+        since/until, ``usage`` (including ``sessions_in_window`` and
+        ``usage.log_coverage``) covers the last 24h, while ``unused_verdict`` and
+        ``usage_status`` cover the last 7d."""
         policy = self._policy_for(device_name, rule_name)
         if policy is None:
             return {

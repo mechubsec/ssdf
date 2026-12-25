@@ -156,11 +156,13 @@ def test_revision_is_reported(tmp_path):
 
 
 def test_missing_revision_is_null(tmp_path):
-    """An undeployed checkout (or an empty file) has no revision; that is not a fault."""
+    """An undeployed checkout (or an empty or damaged file) has no revision; that is not a fault."""
     empty = tmp_path / "EMPTY"
     empty.write_text("\n")
     ch = _FakeCH({"ssdf.events": {"n": 5, "probe_max_ts": "x", "hours_since": 0.1}})
-    for path in (tmp_path / "absent", empty):
+    damaged = tmp_path / "DAMAGED"
+    damaged.write_bytes(b"\xff\xfe")
+    for path in (tmp_path / "absent", empty, damaged):
         result = FabricTools(ch, manifest=(FRESH,), revision_file=str(path)).fabric_status()
         assert result["revision"] is None
         assert result["healthy"] is True

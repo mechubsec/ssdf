@@ -366,7 +366,9 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         rolled up from ssdf.events.rule_name) plus the device's own cumulative
         hit-count counter if collected. log_coverage false means the rollup does not
         cover the window for this device, so 0 sessions means "no data", not
-        "unused". Times accept ISO-8601 or relative ("now-24h"); default window 24h."""
+        "unused"; true only means the rollup has data near both ends of the window
+        (gaps in between are not detected). Times accept ISO-8601 or relative
+        ("now-24h"); default window 24h."""
         return rule_tools.rule_usage(device_name, rule_name, since=since, until=until)
 
     def unused_rules(device_name: str, since: str | None = None, until: str | None = None) -> dict:
@@ -384,7 +386,10 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         """End-to-end deterministic view of one rule: current config, recent version
         history, traffic-log + hit-counter usage, and the same used/unused/unknown
         verdict unused_rules would give it. `summary` is assembled by string
-        formatting the cited fields only -- no model-generated safety judgment."""
+        formatting the cited fields only -- no model-generated safety judgment.
+        With no since/until, `usage` (including `sessions_in_window` and
+        `usage.log_coverage`) covers the last 24h, while `unused_verdict` and
+        `usage_status` cover the last 7d."""
         return rule_tools.explain_rule(device_name, rule_name, since=since, until=until)
 
     def change_impact(

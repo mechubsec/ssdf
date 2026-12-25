@@ -18,7 +18,7 @@ def _read_revision(path: str = "/opt/src/REVISION") -> str | None:
     try:
         with open(path, encoding="utf-8") as handle:
             return handle.read().strip() or None
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
