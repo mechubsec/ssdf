@@ -56,10 +56,11 @@ Finding types (the ``type`` field of each reported issue):
 - ``backdated_archive_row`` — an evidence row found only in the archive is old
   enough to have expired, but the row its prev_hash names is not. Expiry takes
   the oldest rows first, so honest archiving cannot produce this.
-- ``premature_truncation`` — informational: something in the anchor path
-  looks younger than the TTL schedule says it should. Three distinct triggers
-  share this type (the third: an evidence row found only in the archive while
-  still too young to have expired from ``ssdf.audit``, see ``chain_inputs``):
+- ``premature_truncation`` — something looks younger than the TTL schedule
+  says it should. Three distinct triggers share this type. The first two are
+  informational to the checkpoint job; the third, from ``chain_inputs``, blocks
+  it (an evidence row found only in the archive while still too young to have
+  expired from ``ssdf.audit``). The other two:
   (1) the checkpoint being used as an anchor is itself not old enough that
   the rows it stands in for could have legitimately expired (see
   ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the bridge
@@ -366,7 +367,7 @@ def _premature_bridge_departure_issue(
     return []
 
 
-# shortcut: the archive's TTL is 410 days, so a genesis from August 2026 expires in October 2027.
+# shortcut: the archive's TTL is 410 days, so a genesis from August 2026 expires in September 2027.
 # Before then, evidence chains must be anchored on a signed checkpoint AND _checkpoint_head_issues
 # must stop requiring heads older than the archive TTL (today it requires every evidence head).
 def chain_inputs(
@@ -569,9 +570,8 @@ def _bootstrap_checkpoints(
     if not verified_checkpoints:
         return frozenset(), []
     earliest = min(verified_checkpoints, key=_checkpoint_order)
-    # Evidence rows carry writer hashes and are never bridge material
-    # (_content_recomputable), so an evidence bootstrap could not outlive its
-    # first TTL turnover: never honour one.
+    # Evidence chains are verified from genesis over ssdf.audit and
+    # ssdf.audit_evidence (chain_inputs), so none needs a bootstrap: never honour one.
     honoured = (
         frozenset([earliest])
         if is_bootstrap(earliest) and earliest.tier != "evidence"
@@ -687,10 +687,11 @@ def verify_tier_detailed(
     the 90-day TTL. Callers that never pass them get exactly today's
     behaviour: an expired genesis makes every surviving row ``unreachable``.
 
-    ``bridge_rows`` are this chain's evidence-tier rows (``ssdf.audit_evidence``),
-    which outlive ``ssdf.audit``'s TTL by a wide margin. They let a dangling
-    predecessor be traced back to a checkpoint that does not sit exactly at
-    the row the TTL most recently evicted -- see ``_anchor_dangling_hash``.
+    ``bridge_rows`` are this chain's archived rows (``ssdf.audit_evidence``);
+    evidence chains pass none (see ``chain_inputs``). They outlive
+    ``ssdf.audit``'s TTL by a wide margin and let a dangling predecessor be
+    traced back to a checkpoint that does not sit exactly at the row the TTL
+    most recently evicted -- see ``_anchor_dangling_hash``.
     Callers that never pass them get only the direct-match case: a dangling
     hash anchors only when some checkpoint's ``head_row_hash`` matches it
     exactly.
