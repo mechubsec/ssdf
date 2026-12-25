@@ -5,6 +5,15 @@ updates:
     schedule: {interval: weekly}
     groups:
       python: {patterns: ["*"]}
+    ignore:
+      # Majors are planned work: services share constraints, so one cannot move alone.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # networkx 3.7 dropped Python 3.11, which requires-python still allows.
+      - dependency-name: networkx
+        versions: [">=3.7"]
+      # Local path package, not on PyPI.
+      - dependency-name: ssdf-common
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
