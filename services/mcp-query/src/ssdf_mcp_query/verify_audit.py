@@ -48,12 +48,15 @@ Finding types (the ``type`` field of each reported issue):
   as ``anchor=attested(<checkpoint_ts>)`` by the CLI, not reported as an issue.
 - ``unidentified_writer`` — an evidence-tier row's ``args`` carry no usable
   ``server_id`` to group it by writer.
+- ``backdated_archive_row`` — an evidence row found only in the archive is old
+  enough to have expired, but the row its prev_hash names is not. Expiry takes
+  the oldest rows first, so honest archiving cannot produce this.
 - ``premature_truncation`` — informational: something in the anchor path
   looks younger than the TTL schedule says it should. Three distinct triggers
   share this type (the third: an evidence row found only in the archive while
-  still too young to have expired from ``ssdf.audit``, see ``chain_inputs``): (1) the checkpoint being used as an anchor is itself not
-  old enough that the rows it stands in for could have legitimately expired
-  (see ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the
+  still too young to have expired from ``ssdf.audit``, see ``chain_inputs``):
+  (1) the checkpoint being used as an anchor is itself not old enough that
+  the rows it stands in for could have legitimately expired (see ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the
   bridge walk had to traverse to reach that anchor has a ``ts`` newer than
   the TTL schedule would allow for a row no longer in ``ssdf.audit`` (see
   ``_anchor_dangling_hash``) — the bridge still succeeds and no data is
@@ -348,7 +351,9 @@ def _premature_bridge_departure_issue(
     return []
 
 
-# shortcut: the archive's TTL is 410 days, so a genesis from August 2026 expires in October 2027; anchor evidence chains on a signed checkpoint before then.
+# shortcut: the archive's TTL is 410 days, so a genesis from August 2026 expires in October 2027.
+# Before then, evidence chains must be anchored on a signed checkpoint AND _checkpoint_head_issues
+# must stop requiring heads older than the archive TTL (today it requires every evidence head).
 def chain_inputs(
     chain: tuple[str, str], live: list[dict], archived: list[dict], now: dt.datetime
 ) -> tuple[list[dict], list[dict], list[dict]]:
@@ -366,6 +371,7 @@ def chain_inputs(
     for row in live:
         first_copy.setdefault(row["row_hash"], row)
     rows = list(live)
+    archive_only: list[dict] = []
     edited: set[str] = set()
     issues: list[dict] = []
     for row in archived:
@@ -376,6 +382,7 @@ def chain_inputs(
         if known is None:
             first_copy[row_hash] = row
             rows.append(row)
+            archive_only.append(row)
             if _younger_than_ttl(row, now):
                 issues.append({"type": "premature_truncation", "row_hash": row_hash})
             continue
@@ -383,6 +390,13 @@ def chain_inputs(
         if differs and row_hash not in edited:
             edited.add(row_hash)
             issues.append({"type": "content_edit", "row_hash": row_hash})
+    # After the loop, so a predecessor listed later in ``archived`` is still found.
+    for row in archive_only:
+        predecessor = first_copy.get(row["prev_hash"])
+        if predecessor is None or _younger_than_ttl(row, now):
+            continue
+        if _younger_than_ttl(predecessor, now):
+            issues.append({"type": "backdated_archive_row", "row_hash": row["row_hash"]})
     return rows, [], issues
 
 

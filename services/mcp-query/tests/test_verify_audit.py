@@ -1530,6 +1530,33 @@ def test_archived_copies_that_differ_from_each_other_are_a_content_edit():
     assert _verify(full[3:], full[:3] + [edited]) == {"content_edit"}
 
 
+def _backdated_after(predecessor):
+    """A made-up row, 100 days old, chained onto ``predecessor``."""
+    return dict(
+        predecessor,
+        ts=_UNION_NOW - dt.timedelta(days=100),
+        prev_hash=predecessor["row_hash"],
+        row_hash="sha256:" + "f" * 64,
+    )
+
+
+def test_backdated_archive_row_after_a_live_tip_is_reported():
+    full = _union_rows()
+    forged = _backdated_after(full[4])
+    assert _verify(full[3:], full[:3] + [forged]) == {"backdated_archive_row"}
+
+
+def test_backdated_row_listed_before_its_young_archived_predecessor_is_reported():
+    full = _union_rows()
+    forged = _backdated_after(full[3])
+    assert "backdated_archive_row" in _verify([full[4]], [forged, *full[:4]])
+
+
+def test_old_rows_expired_out_of_order_are_clean():
+    full = _union_rows()
+    assert _verify([full[0], *full[2:]], [full[1]]) == set()
+
+
 def test_deleting_the_archived_prefix_up_to_an_old_checkpoint_is_reported():
     full = _union_rows()
     key, ring = _bootstrap_keys()
