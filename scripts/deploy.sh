@@ -79,12 +79,14 @@ done
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
-REFUSED=0 SWAPPED=0 INSTALLING=0 PREVIOUS=""
+REFUSED=0 STAGE="" PREVIOUS="" # STAGE: "", installing, swapping, swapped
 finish() {
   local rc=$?
   rm -rf "$TMP"
   ((rc == 0 || REFUSED)) && exit "$rc"
-  if ((SWAPPED)); then
+  if [[ "$STAGE" == swapping ]]; then
+    echo "FAIL: the /opt/src swap may be incomplete; rerun: $0 $CTID --rev $COMMIT" >&2
+  elif [[ "$STAGE" == swapped ]]; then
     if [[ -n "$PREVIOUS" ]]; then
       echo "FAIL: roll back with: $0 $CTID --rev $PREVIOUS" >&2
     else
@@ -92,7 +94,7 @@ finish() {
     fi
   elif ((!CHECK)); then
     echo "FAIL: the running source is unchanged." >&2
-    ((!INSTALLING)) || echo "A venv may be partly updated: rerun, or deploy the current revision again." >&2
+    [[ "$STAGE" != installing ]] || echo "A venv may be partly updated: rerun, or deploy the current revision again." >&2
   fi
   exit 1
 }
@@ -239,13 +241,13 @@ tar -C "$SRC" --owner=0 --group=0 -c . | ssh "$PVE_HOST" "pct exec $CTID -- tar 
 for entry in "${STALE[@]}"; do
   read -r venv _ <<<"$entry"
   echo "=== [$CTID] install dependencies into /opt/$venv ==="
-  INSTALLING=1
+  STAGE=installing
   on_guest "rm -f $ROOT/opt/$venv/.ssdf-requirements"
   on_guest "$ROOT/opt/$venv/bin/pip install -q --require-hashes -r $ROOT/opt/src.new/.requirements/$venv"
 done
 
 echo "=== [$CTID] swap /opt/src ==="
-SWAPPED=1
+STAGE=swapping
 # src.prev must stay the last good tree: a src without .verified is our own failed
 # deploy (reproducible from git) unless it predates REVISION. Prints src.prev's SHA.
 PREVIOUS="$(
@@ -264,6 +266,7 @@ rm -rf src.failed
 [ ! -e src.prev/REVISION ] || cat src.prev/REVISION
 EOS
 )"
+STAGE=swapped
 
 # Editable installs are only redone for a venv whose dependencies or pyproject moved.
 for entry in "${STALE[@]}"; do

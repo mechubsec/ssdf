@@ -54,7 +54,7 @@ venv=${0%/bin/pip} prev=
 for arg; do
   case $prev in
     -r) [[ $arg == "${venv%/*}/src.new/.requirements/${venv##*/}" && -f $arg ]] || exit 9 ;;
-    -e) [ -f "$arg/pyproject.toml" ] || exit 9 ;;
+    -e) [ -f "$arg/pyproject.toml" ] || exit 9; [ ! -e "$STATE/editable_fails" ] || exit 1 ;;
   esac
   prev=$arg
 done
@@ -249,6 +249,35 @@ def test_failure_before_the_swap_says_the_source_is_unchanged(lab, failure):
     assert "partly updated" not in result.stderr
     assert lab.revision() == previous
     assert lab.log() == ""
+
+
+def test_ssh_failure_during_the_swap_says_to_rerun(lab):
+    lab.deploy("702")
+    previous = lab.revision()
+    commit = lab.commit("services/mcp-query/src/new.py", "x = 1\n")
+
+    result = lab.run("702", SSH_FAIL="/opt ")  # only the swap call is given /opt itself
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "swap may be incomplete" in result.stderr
+    assert f"deploy.sh 702 --rev {commit}" in result.stderr
+    assert "src.prev" not in result.stderr
+    assert "unchanged" not in result.stderr
+    assert lab.revision() == previous
+
+
+def test_failed_editable_install_prints_the_rollback(lab):
+    lab.deploy("702")
+    previous = lab.revision()
+    pyproject = (lab.repo / "services/mcp-query/pyproject.toml").read_text()
+    lab.commit("services/mcp-query/pyproject.toml", pyproject + "\n# changed\n")
+    (lab.state / "editable_fails").touch()
+
+    result = lab.run("702")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"deploy.sh 702 --rev {previous}" in result.stderr
+    assert not (lab.guest / "opt/ssdf-mcp/.ssdf-requirements").exists()
 
 
 @pytest.mark.parametrize("retry_commits_again", [False, True])
