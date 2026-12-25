@@ -59,7 +59,7 @@ def build_flow_agg_sql(window_hours: int, tenant: str) -> tuple[str, dict]:
     sql = (
         "SELECT toString(source_ip) AS src_ip, toString(destination_ip) AS dst_ip, "
         "toString(observer_hostname) AS observer_hostname, "
-        "sum(network_bytes) AS bytes, count() AS flows, "
+        "sum(ifNull(network_bytes, 0)) AS bytes, count() AS flows, "
         "groupUniqArray(destination_port) AS ports, "
         "any(rule_name) AS rule_name, any(event_provider) AS provider, "
         "any(network_transport) AS transport, "

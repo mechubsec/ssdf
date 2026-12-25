@@ -21,7 +21,7 @@ packages = ["src/ssdf_entity"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-markers = ["integration: requires live ClickHouse (deselect with -m 'not integration')"]
+markers = ["integration: requires live ClickHouse (deselect with -m 'not integration')", "contract: requires only a throwaway ClickHouse; runs in CI against a service container"]
 
 [tool.uv.sources]
 ssdf-common = { path = "../common", editable = true }

@@ -6,7 +6,7 @@ def test_flow_agg_sql_groups_and_windows():
     assert "FROM ssdf.events" in sql
     assert "GROUP BY" in sql
     assert "source_ip" in sql and "destination_ip" in sql
-    assert "sum(network_bytes)" in sql
+    assert "sum(ifNull(network_bytes, 0))" in sql
     assert params["tenant"] == "t_main"
     assert "{window_hours:UInt32}" in sql or "INTERVAL" in sql
 
