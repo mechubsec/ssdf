@@ -125,6 +125,7 @@ normalized event. DDL: `001_events.sql`, `006_observer_hostname.sql`.
 | paloalto | `flow_start`, `flow_end`, `flow_deny`, `threat_<subtype>`, `system_<subtype>`, `config_<cmd>`, plus a generic fallback for URL, WILDFIRE, DATA, TUNNEL, AUTH and DECRYPTION logs |
 | unifi | `alert_<policy-name-slug>` (for example `alert_scanning-activity`) |
 | proxmox | `auth_success`, `auth_failure`, `task_<type>`, `task_end_<type>` |
+| opnsense | `flow_start`, `flow_deny` |
 
 #### 3.1.1 `ext` key namespaces
 
@@ -135,6 +136,7 @@ normalized event. DDL: `001_events.sql`, `006_observer_hostname.sql`.
 | `panw.panos.*` | PAN-OS | `session_id`, `session_end_reason`, `subtype`, `application`, `severity`, `threat_id`, `category`, `direction`, `command`, `client`, `result`, `uuid` |
 | `unifi.*` / `unifi.ips.*` | UniFi CEF | `src_mac`, `dst_mac`, `src_alias`, `device_name`, `device_ip`, `session_id`, `direction`; `ips.signature`, `ips.signature_id`, `ips.severity`, `ips.risk`, `ips.category`, `ips.action`, `ips.app_proto`, `ips.policy_type` |
 | `proxmox.*` | Proxmox | `node`, `upid`, `vmid`, `task_type`, `task_status`, `realm`, `appname`, `invalid_user` |
+| `opnsense.*` | OPNsense `filterlog` | `rule_number`, `interface`, `reason`, `action`, `direction`, `packet_length`, `tcp_flags`; `source_ip`, `destination_ip` (IPv6 only) |
 
 ### 3.2 `ssdf.topo_observations`
 

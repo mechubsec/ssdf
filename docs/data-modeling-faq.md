@@ -28,6 +28,7 @@ Vendor formats are parsed in `infra/vector/vector.toml` and nowhere else.
 | 515 | PAN-OS 12.1 | RFC 3164 header + **positional CSV** | `panos_ecs` | `paloalto` | yes |
 | 516 | UniFi IPS (Suricata via the Cloud Key) | **CEF** with no syslog PRI | `unifi_cef_threat` → `unifi_ips` | `unifi` | **0 events in 30 days** |
 | 517 | Proxmox host (auth + task audit) | RFC 5424 (rsyslog `SyslogProtocol23Format`) | `proxmox_sec` → `proxmox_ecs` | `proxmox` | yes |
+| 519 | OPNsense 26.7 packet filter (`filterlog`) | RFC 5424 header + **positional CSV** | `opnsense_filterlog` → `opnsense_ecs` | `opnsense` | yes |
 
 Two sources do **not** come in through syslog. They are polled from vendor MCP servers
 by the Python resolvers on guest 704 (see §4): the topology observations (ARP, device
