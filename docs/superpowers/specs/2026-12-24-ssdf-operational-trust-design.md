@@ -145,7 +145,8 @@ exactly. Guest 702 differs in five files and lacks three; guest 703 differs in s
 
 The script holds one table that maps each guest to its services, units and venvs. For a deploy it:
 
-1. refuses a dirty tree or a commit that is not on `origin/main`;
+1. refuses a commit that is not on `origin/main`, and ships `git archive` of it, so local edits
+   cannot reach a guest;
 2. syncs source, reinstalls hash-pinned dependencies if a lock changed, and installs **every** unit
    and timer the repo defines for that guest;
 3. writes the commit SHA to `/opt/src/REVISION`;
@@ -159,8 +160,10 @@ printed; `--check` reports only variable names that the example file has and the
 
 ### W3b. Adopt the migration runner
 
-`scripts/run_migrations.py` has never run against the live database. Confirm that the objects from
-001 to 028 exist, run `--baseline 028`, then a plain run to apply 029. After that, `deploy.sh`
+`scripts/run_migrations.py` has never run against the live database. A trial on an empty one found two
+defects: it hangs when standard input is a pipe, and a fresh install stops at 005. Fix both and run
+every migration in CI. Then compare the live schema with a freshly built one, close any difference,
+run `--baseline 028`, and do a plain run to apply 029. After that, `deploy.sh`
 refuses to deploy code to a guest while numbered migrations are pending.
 
 ### W3c. Turn on what was built
@@ -172,8 +175,10 @@ refuses to deploy code to a guest while numbered migrations are pending.
 
 ### W3d. Repair the health collectors
 
-- **UniFi:** the configured URL is plain HTTP, and the vendor MCP server now speaks TLS.
-- **Proxmox:** the configured address no longer hosts the MCP server.
+- **UniFi:** the vendor MCP server was replaced. It speaks TLS and has other tools. Topology can be
+  rebuilt on them, without ports and VLANs. CPU and memory come from its site health report.
+  Temperatures need one more field in that server.
+- **Proxmox:** the vendor MCP server was replaced. It has a new address and answers JSON, not text.
 - **PAN-OS:** the vendor server refuses `show system resources` as not allowlisted. The fix is an
   allowlist entry on that server, outside this repo.
 - **Junos:** three configured devices no longer exist in the vendor server's inventory. Remove them.
