@@ -530,7 +530,16 @@ def main() -> None:
     config = load_config()
     tier = os.environ.get("MCP_TIER", "sovereign")
     app = build_app(tier)
-    app.run(transport="http", host=config.mcp_bind, port=config.mcp_port)
+    hosts = config.allowed_hosts
+    app.run(
+        transport="http",
+        host=config.mcp_bind,
+        port=config.mcp_port,
+        allowed_hosts=list(hosts) or None,
+        # Listing hosts turns the Origin check on too: allow the edge's own https
+        # origins, as its nginx gate does.
+        allowed_origins=[f"https://{host}" for host in hosts] or None,
+    )
 
 
 if __name__ == "__main__":

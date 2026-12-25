@@ -20,6 +20,7 @@ Environment=CH_DATABASE=ssdf
 Environment=MCP_AUDIT_REQUIRED=1
 Environment=MCP_BIND=0.0.0.0
 Environment=MCP_PORT=30032
+Environment=MCP_ALLOWED_HOSTS=198.51.100.152:30032,ssdf-mcp-query:30032
 # DynamicUser cannot read root-owned 600 files; LoadCredential exposes them
 # read-only to the service user under $CREDENTIALS_DIRECTORY (%d).
 LoadCredential=tokens.json:/etc/ssdf-mcp/tokens.json
