@@ -1,5 +1,6 @@
 import base64
 import datetime as dt
+import hashlib
 
 from ssdf_mcp_query.audit_chain import compute_row_hash
 from ssdf_mcp_query.checkpoint_verify import Checkpoint, key_fingerprint
@@ -1640,3 +1641,45 @@ def test_main_notes_an_unattributed_approval_once_and_exits_clean(monkeypatch, c
     assert out.count("note unattributed_approval") == 1
     assert "1 ISSUE(S)" in out
     assert "duplicate_row" in out
+
+
+# --- evidence checkpoint row_count must match the chain depth at its head ------
+
+
+def _counted_chain():
+    """Five linked writer-hashed rows, a signed checkpoint (row_count 4) on index 3."""
+    rows, prev = [], ""
+    for i, row in enumerate(_evidence_chain(5, "srv")):
+        writer_hash = "sha256:" + hashlib.sha256(f"counted-{i}".encode()).hexdigest()
+        rows.append(dict(row, prev_hash=prev, row_hash=writer_hash))
+        prev = writer_hash
+    key, ring = _bootstrap_keys()
+    checkpoint = _signed_checkpoint_for(
+        key, "evidence", "srv", rows[3]["row_hash"], "2026-09-20T00:00:00.000Z", 4
+    )
+    return rows, checkpoint, ring
+
+
+def _counted_issues(rows, checkpoint, ring):
+    return verify_tier(
+        rows, checkpoints=[checkpoint], keyring=ring, now=_BOOTSTRAP_NOW, check_freshness=False
+    )
+
+
+def test_row_removed_and_successor_relinked_is_reported():
+    rows, checkpoint, ring = _counted_chain()
+    relinked = dict(rows[2], prev_hash=rows[0]["row_hash"])
+    issues = _counted_issues([rows[0], relinked, *rows[3:]], checkpoint, ring)
+    assert {"type": "checkpoint_count_mismatch", "row_hash": rows[3]["row_hash"]} in issues
+
+
+def test_intact_chain_matches_its_checkpoint_count():
+    rows, checkpoint, ring = _counted_chain()
+    assert _counted_issues(rows, checkpoint, ring) == []
+
+
+def test_checkpoint_count_walk_terminates_on_a_cycle():
+    rows, checkpoint, ring = _counted_chain()
+    looped = [dict(rows[0], prev_hash=rows[3]["row_hash"]), *rows[1:]]
+    types = {i["type"] for i in _counted_issues(looped, checkpoint, ring)}
+    assert "unreachable" in types and "checkpoint_count_mismatch" not in types

@@ -40,6 +40,8 @@ Finding types (the ``type`` field of each reported issue):
   checkpoint, and that checkpoint is itself overdue on the nominal schedule.
 - ``checkpoint_count_regression`` — a chain's verified checkpoints do not
   have strictly increasing ``row_count`` in checkpoint_ts order.
+- ``checkpoint_count_mismatch`` — an evidence checkpoint's head is present and
+  links back to genesis, but not through ``row_count`` rows. BLOCKING.
 - ``invalid_bootstrap`` — a signature-verified ``row_count == 0`` (bootstrap)
   checkpoint that is not the chain's earliest verified checkpoint. BLOCKING;
   it is not honoured as an anchor. A bootstrap that IS the earliest is an
@@ -413,6 +415,23 @@ def chain_inputs(
     return rows, [], issues
 
 
+def _depth_from_genesis(
+    head: str, by_hash: dict[str, dict], depths: dict[str, int | None]
+) -> int | None:
+    """Rows from ``head`` back along ``prev_hash`` to genesis, inclusive; ``None``
+    when the walk ends on an absent hash or loops. ``depths`` memoizes walks."""
+    path: dict[str, None] = {}  # insertion-ordered set
+    current = head
+    while current not in depths and current in by_hash and current not in path:
+        path[current] = None
+        current = by_hash[current]["prev_hash"]
+    depth = depths.get(current)
+    for row_hash in reversed(path):
+        depth = None if depth is None else depth + 1
+        depths[row_hash] = depth
+    return depths.get(head)
+
+
 def _checkpoint_head_issues(
     checkpoints: list[Checkpoint],
     by_hash: dict[str, dict],
@@ -424,10 +443,15 @@ def _checkpoint_head_issues(
     """Every checkpoint's signature is verified regardless of age; age only
     gates the head-presence check, and never for the evidence tier, whose rows
     all stay on disk (archive) far longer than ssdf.audit's TTL. An honoured
-    bootstrap is exempt: its head is by definition already gone."""
+    bootstrap is exempt: its head is by definition already gone.
+
+    A present evidence head must also sit ``row_count`` rows from genesis: its
+    writer hashes cannot be recomputed, so a removed row with a relinked
+    successor shows up only in the count."""
     if keyring is None:
         return []
     issues: list[dict] = []
+    depths: dict[str, int | None] = {"": 0}
     for checkpoint in checkpoints:
         try:
             verify_checkpoint_signature_from_keyring(checkpoint, keyring)
@@ -441,6 +465,13 @@ def _checkpoint_head_issues(
         ):
             continue
         if checkpoint.head_row_hash in by_hash:
+            if checkpoint.tier != "evidence":
+                continue
+            depth = _depth_from_genesis(checkpoint.head_row_hash, by_hash, depths)
+            if depth is not None and depth != checkpoint.row_count:
+                issues.append(
+                    {"type": "checkpoint_count_mismatch", "row_hash": checkpoint.head_row_hash}
+                )
             continue
         bridge_row = bridge_by_hash.get(checkpoint.head_row_hash)
         if bridge_row is None or not _bridge_row_vouches_for_head(bridge_row, now):

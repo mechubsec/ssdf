@@ -1120,3 +1120,13 @@ def test_run_checkpoints_an_evidence_chain_with_only_archived_rows(monkeypatch):
     assert result.skipped == []
     assert len(client.inserted) == 1
     assert [c["row_count"] for c in result.inserted] == [3]
+
+
+def test_run_refuses_when_a_row_was_removed_and_its_successor_relinked(monkeypatch):
+    """The checkpoint counted 2 rows up to row 1; removing row 0 leaves 1."""
+    full = _evidence_rows()
+    relinked = dict(full[1], prev_hash="")
+    client, result = _evidence_run(
+        monkeypatch, [relinked, *full[2:]], [], previous_head=full[1]["row_hash"]
+    )
+    _assert_evidence_refused(client, result)
