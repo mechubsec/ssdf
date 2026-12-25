@@ -69,3 +69,7 @@ def test_ci_matrix_does_not_name_services_that_do_not_exist():
         f"ci.yml runs a matrix leg for {sorted(phantom)}, which is not a service "
         f"with tests. That leg will fail or vacuously pass; remove it."
     )
+
+
+def test_ruleset_blocks_a_red_pull_request():
+    assert False
