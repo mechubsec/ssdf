@@ -364,8 +364,9 @@ def build_app(tier: str = "sovereign") -> FastMCP:
     ) -> dict:
         """Hourly traffic-log usage for one configured rule (ssdf.rule_usage_hourly,
         rolled up from ssdf.events.rule_name) plus the device's own cumulative
-        hit-count counter if collected. Times accept ISO-8601 or relative
-        ("now-24h"); default window 24h."""
+        hit-count counter if collected. log_coverage false means the rollup does not
+        cover the window for this device, so 0 sessions means "no data", not
+        "unused". Times accept ISO-8601 or relative ("now-24h"); default window 24h."""
         return rule_tools.rule_usage(device_name, rule_name, since=since, until=until)
 
     def unused_rules(device_name: str, since: str | None = None, until: str | None = None) -> dict:
