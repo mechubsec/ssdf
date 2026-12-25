@@ -18,7 +18,7 @@ from ..models import (
 def build_flow_agg_sql(window_hours: int, tenant: str) -> tuple[str, dict]:
     sql = (
         "SELECT toString(source_ip) AS src_ip, toString(destination_ip) AS dst_ip, "
-        "sum(network_bytes) AS bytes, count() AS flows, "
+        "sum(ifNull(network_bytes, 0)) AS bytes, count() AS flows, "
         "any(rule_name) AS rule_name, any(observer_ingress_zone) AS ingress_zone, "
         "any(observer_egress_zone) AS egress_zone, any(event_provider) AS provider, "
         "toString(min(timestamp)) AS first_seen, toString(max(timestamp)) AS last_seen "
