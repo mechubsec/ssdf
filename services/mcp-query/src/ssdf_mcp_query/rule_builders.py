@@ -13,6 +13,9 @@ OBSERVER_IS_DEVICE = (
     "OR startsWith(observer_hostname, concat({device:String}, '.')))"
 )
 
+# Junos logs a global policy as `NAME(global)`; its configured name is `NAME`.
+GLOBAL_RULE_SUFFIX = "(global)"
+
 
 def _window_params(since, until) -> dict:
     since_dt = parse_time(since) if since else parse_time("now-24h")
@@ -34,7 +37,8 @@ def build_rule_usage_sql(device_name: str, rule_name: str, since=None, until=Non
         "SELECT bucket_start, provider, observer_hostname, rule_name, "
         "sum(sessions) AS sessions, sum(bytes) AS bytes "
         "FROM ssdf.rule_usage_hourly FINAL "
-        f"WHERE {OBSERVER_IS_DEVICE} AND rule_name = {{rule:String}} "
+        f"WHERE {OBSERVER_IS_DEVICE} "
+        f"AND rule_name IN ({{rule:String}}, concat({{rule:String}}, '{GLOBAL_RULE_SUFFIX}')) "
         "AND bucket_start >= parseDateTimeBestEffort({since:String}) "
         "AND bucket_start < parseDateTimeBestEffort({until:String}) "
         "GROUP BY bucket_start, provider, observer_hostname, rule_name "

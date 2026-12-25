@@ -582,7 +582,7 @@ def test_aggregate_candidates_derives_panos_app_from_ext():
             "timestamp": "2026-09-25T00:00:00",
         }
     ]
-    [candidate] = _aggregate_candidates(rows, "paloalto")
+    [candidate] = _aggregate_candidates(rows, "paloalto", [])
     assert candidate["tuple"].app == "ssl"
 
 
@@ -606,3 +606,57 @@ def test_change_impact_json_delta_with_no_net_rule_change_skips_events_query():
     )
     assert report["note"] == "delta produces no rule change"
     assert not any("ssdf.events" in call[0] for call in ch.calls)
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ([("RULE-A", True)], "RULE-A"),
+        ([("RULE-A", False)], "RULE-A(global)"),
+        ([("RULE-A", True), ("RULE-A", False)], "RULE-A(global)"),
+    ],
+)
+def test_aggregate_candidates_maps_a_logged_global_rule_only_to_a_global_rule(configured, expected):
+    row = {
+        "observer_ingress_zone": "trust",
+        "observer_egress_zone": "untrust",
+        "source_ip": "10.1.1.5",
+        "destination_ip": "10.2.2.5",
+        "network_transport": "tcp",
+        "destination_port": 443,
+        "ext": {},
+        "rule_name": "RULE-A(global)",
+        "timestamp": "2026-09-25T00:00:00",
+    }
+    rules = [{"rule_name": name, "is_global": is_global} for name, is_global in configured]
+    [candidate] = _aggregate_candidates([row], "juniper", rules)
+    assert candidate["logged_rules"] == [expected]
+
+
+def test_change_impact_counts_a_logged_global_rule_as_agreement():
+    entity = _policy_entity("RULE-A", action="deny")
+    entity["attrs"]["is_global"] = "true"
+    row = {
+        "observer_ingress_zone": "trust",
+        "observer_egress_zone": "untrust",
+        "source_ip": "10.1.1.5",
+        "destination_ip": "10.2.2.5",
+        "network_transport": "tcp",
+        "destination_port": 443,
+        "ext": {},
+        "rule_name": "RULE-A(global)",
+        "timestamp": "2026-09-25T00:00:00",
+    }
+    ch = FakeChClient(
+        object_book={"address_books": {"global": {"addresses": {}, "address_sets": {}}}},
+        event_rows=[row] * 150,
+    )
+    report = ChangeImpactTools(ch, FakeEntityStore([entity])).change_impact(
+        device_name="vsrx-ci",
+        provider="juniper",
+        delta=[{"op": "modify", "rule_name": "RULE-A", "fields": {"action": "allow"}}],
+        since="2026-09-20T00:00:00",
+        until="2026-10-03T00:00:00",
+    )
+    [section] = report["changed_rules"]
+    assert section["classes"]["verdict_change_opens"]["sessions"] == 150
