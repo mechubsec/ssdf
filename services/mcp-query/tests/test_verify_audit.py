@@ -3,7 +3,7 @@ import datetime as dt
 
 from ssdf_mcp_query.audit_chain import compute_row_hash
 from ssdf_mcp_query.checkpoint_verify import Checkpoint, key_fingerprint
-from ssdf_mcp_query.verify_audit import chain_inputs, verify_tier
+from ssdf_mcp_query.verify_audit import approval_note, chain_inputs, verify_tier
 
 
 def _keyring(verifying_key: bytes) -> dict[str, bytes]:
@@ -1594,3 +1594,49 @@ def test_a_chain_with_only_archived_rows_is_verified(monkeypatch, capsys):
 
     assert verify_audit.main() == 1
     assert "missing_predecessor" in capsys.readouterr().out
+
+
+def test_approval_note_flags_only_evidence_approvals_without_a_principal():
+    row = {"tier": "evidence", "tool": "evidence:approval", "principal": "", "row_hash": "h"}
+    note = {"type": "unattributed_approval", "row_hash": "h"}
+    assert approval_note(row) == note
+    assert approval_note(dict(row, principal="  ")) == note
+    assert approval_note(dict(row, principal="operator")) is None
+    assert approval_note(dict(row, tool="evidence:proposal")) is None
+    assert approval_note(dict(row, tier="sovereign")) is None
+
+
+def test_main_notes_an_unattributed_approval_once_and_exits_clean(monkeypatch, capsys):
+    from ssdf_mcp_query import verify_audit
+
+    ts0 = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=100)
+    full = _writer_hashed_evidence_chain(3, "srv", ts0)
+    full[1].update(tool="evidence:approval", principal="")
+
+    class _Config:
+        ch_audit_verify_password = "pw"
+        ch_checkpoint_verify_key_paths = ()
+
+    monkeypatch.setattr(verify_audit, "load_config", lambda: _Config())
+    monkeypatch.setattr(verify_audit, "_fetch_rows", lambda config: [])
+    monkeypatch.setattr(verify_audit, "_fetch_checkpoints", lambda config: {})
+    monkeypatch.setattr(
+        verify_audit,
+        "_fetch_evidence_rows",
+        lambda config, now: {("evidence", "srv"): [*full, dict(full[1])]},
+    )
+    monkeypatch.setattr(verify_audit, "_load_verifying_keyring", lambda config: None)
+
+    assert verify_audit.main() == 0
+    out = capsys.readouterr().out
+    assert out.count("note unattributed_approval") == 1
+    assert f"  note unattributed_approval: row_hash={full[1]['row_hash'][:16]}…" in out
+    assert " OK\n" in out
+
+    # Duplicated live: still one note; the duplicate_row issue is reported as before.
+    monkeypatch.setattr(verify_audit, "_fetch_rows", lambda config: [full[1], dict(full[1])])
+    assert verify_audit.main() == 1
+    out = capsys.readouterr().out
+    assert out.count("note unattributed_approval") == 1
+    assert "1 ISSUE(S)" in out
+    assert "duplicate_row" in out

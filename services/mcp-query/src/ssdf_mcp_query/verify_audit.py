@@ -48,6 +48,9 @@ Finding types (the ``type`` field of each reported issue):
   as ``anchor=attested(<checkpoint_ts>)`` by the CLI, not reported as an issue.
 - ``unidentified_writer`` — an evidence-tier row's ``args`` carry no usable
   ``server_id`` to group it by writer.
+- ``unattributed_approval`` — informational: an ``evidence:approval`` row names
+  no principal (``approval_note``). Printed as a ``note`` line; it does not
+  count as an issue or change the status or exit code.
 - ``backdated_archive_row`` — an evidence row found only in the archive is old
   enough to have expired, but the row its prev_hash names is not. Expiry takes
   the oldest rows first, so honest archiving cannot produce this.
@@ -165,6 +168,15 @@ def writer_issue(row: dict) -> dict | None:
     if server_id:
         return None
     return {"type": "unidentified_writer", "row_hash": row.get("row_hash", "")}
+
+
+def approval_note(row: dict) -> dict | None:
+    """Informational note for an evidence approval that names no principal."""
+    if row.get("tier") != "evidence" or row.get("tool") != "evidence:approval":
+        return None
+    if (row.get("principal") or "").strip():
+        return None
+    return {"type": "unattributed_approval", "row_hash": row.get("row_hash", "")}
 
 
 def _parse_checkpoint_ts(checkpoint_ts: str) -> dt.datetime:
@@ -978,6 +990,10 @@ def main() -> int:
         )
         for issue in issues:
             print(f"  {issue['type']}: row_hash={issue['row_hash'][:16]}…")
+        # Keyed by hash so a row duplicated live is noted once; never counted in total.
+        notes = {n["row_hash"]: n for row in chain_rows if (n := approval_note(row))}
+        for note in notes.values():
+            print(f"  note {note['type']}: row_hash={note['row_hash'][:16]}…")
     return 0 if total == 0 else 1
 
 
