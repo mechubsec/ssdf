@@ -1683,3 +1683,66 @@ def test_checkpoint_count_walk_terminates_on_a_cycle():
     looped = [dict(rows[0], prev_hash=rows[3]["row_hash"]), *rows[1:]]
     types = {i["type"] for i in _counted_issues(looped, checkpoint, ring)}
     assert "unreachable" in types and "checkpoint_count_mismatch" not in types
+
+
+def _quiet_then_continued(checkpoint_ts: str, now: dt.datetime):
+    """A chain that went quiet on 2026-06-10, expired from ssdf.audit, and was continued
+    at ``now`` from its archived tail. Returns (live, archived, checkpoint, keyring)."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    signing_key = Ed25519PrivateKey.generate()
+    archived = _chain(5)
+    (row,) = _chain(1, first_prev=archived[-1]["row_hash"])
+    row["ts"] = now
+    row["row_hash"] = compute_row_hash(row["prev_hash"], row)
+    checkpoint = _signed_checkpoint(
+        signing_key, archived[-1]["row_hash"], checkpoint_ts, row_count=5
+    )
+    return [row], archived, checkpoint, _keyring(signing_key.public_key().public_bytes_raw())
+
+
+_ROWS_EXPIRED = dt.datetime(2026, 9, 10, tzinfo=dt.timezone.utc)  # 92 days after the rows
+
+
+def test_chain_continued_across_expired_records_is_clean():
+    """Checkpointing began weeks after the last record, so the checkpoint is far younger
+    than the rows it signed. The archived head proves they were due to expire."""
+    from ssdf_mcp_query.checkpoint_orchestrator import compute_next_checkpoint
+
+    live, archived, checkpoint, keyring = _quiet_then_continued(
+        "2026-07-03T00:00:00.000Z", _ROWS_EXPIRED
+    )
+    issues = verify_tier(live, [checkpoint], archived, keyring, _ROWS_EXPIRED, False)
+    assert issues == []
+    pending = compute_next_checkpoint(live, checkpoint.__dict__)
+    assert (pending.row_count, pending.head_row_hash) == (6, live[0]["row_hash"])
+
+
+def test_chain_continued_from_a_checkpoint_alone_is_clean():
+    live, _, checkpoint, keyring = _quiet_then_continued("2026-06-11T00:00:00.000Z", _ROWS_EXPIRED)
+    assert verify_tier(live, [checkpoint], [], keyring, _ROWS_EXPIRED, False) == []
+
+
+def test_chain_continued_without_any_checkpoint_still_reports_the_gap():
+    live, archived, _, _ = _quiet_then_continued("2026-06-11T00:00:00.000Z", _ROWS_EXPIRED)
+    issues = verify_tier(live, bridge_rows=archived, now=_ROWS_EXPIRED)
+    assert {i["type"] for i in issues} == {"missing_predecessor", "unreachable"}
+
+
+def test_an_archived_head_too_young_to_expire_does_not_anchor():
+    """Rows removed from ssdf.audit early must not be excused by their archived copy."""
+    too_early = dt.datetime(2026, 8, 29, tzinfo=dt.timezone.utc)  # 80 days: archived, not expired
+    live, archived, checkpoint, keyring = _quiet_then_continued(
+        "2026-07-03T00:00:00.000Z", too_early
+    )
+    issues = verify_tier(live, [checkpoint], archived, keyring, too_early, False)
+    assert {"premature_truncation", "missing_predecessor"} <= {i["type"] for i in issues}
+
+
+def test_an_edited_archived_head_does_not_anchor():
+    live, archived, checkpoint, keyring = _quiet_then_continued(
+        "2026-07-03T00:00:00.000Z", _ROWS_EXPIRED
+    )
+    archived[-1] = {**archived[-1], "principal": "someone-else"}
+    issues = verify_tier(live, [checkpoint], archived, keyring, _ROWS_EXPIRED, False)
+    assert "missing_predecessor" in {i["type"] for i in issues}

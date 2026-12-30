@@ -63,7 +63,8 @@ Finding types (the ``type`` field of each reported issue):
   expired from ``ssdf.audit``). The other two:
   (1) the checkpoint being used as an anchor is itself not old enough that
   the rows it stands in for could have legitimately expired (see
-  ``_is_old_enough_to_anchor``); (2) the first evidence-tier row the bridge
+  ``_is_old_enough_to_anchor``), and no archived copy of its head shows that
+  they did; (2) the first evidence-tier row the bridge
   walk had to traverse to reach that anchor has a ``ts`` newer than the TTL
   schedule would allow for a row no longer in ``ssdf.audit`` (see
   ``_anchor_dangling_hash``) — the bridge still succeeds and no data is
@@ -237,11 +238,16 @@ def _verify_checkpoint_anchor(
     keyring: dict[str, bytes] | None,
     now: dt.datetime,
     honoured_bootstraps: frozenset[Checkpoint] = frozenset(),
+    archived_head: dict | None = None,
 ) -> dict | None:
     """Whether ``checkpoint`` may be trusted as an anchor: its signature must
     verify against ``keyring``, and it must be old enough that the rows
     it stands in for could actually have expired. Returns the issue to report
     when it fails either check, or ``None`` when it passes.
+
+    A checkpoint can be much younger than the head it signs, when the chain had
+    been quiet for a while. ``archived_head``, the archived copy of that head,
+    then proves the age instead: its ``ts`` is covered by the signed hash.
 
     A signature-verified bootstrap in ``honoured_bootstraps`` (the chain's
     earliest verified checkpoint, ``row_count == 0``) skips the age rule: it
@@ -258,6 +264,8 @@ def _verify_checkpoint_anchor(
         if checkpoint in honoured_bootstraps:
             return None
         return {"type": "invalid_bootstrap", "row_hash": checkpoint.head_row_hash}
+    if archived_head is not None and _bridge_row_vouches_for_head(archived_head, now):
+        return None
     if not _is_old_enough_to_anchor(checkpoint.checkpoint_ts, now):
         return {"type": "premature_truncation", "row_hash": checkpoint.head_row_hash}
     return None
@@ -310,7 +318,9 @@ def _anchor_dangling_hash(
         candidates = checkpoints_by_head.get(current)
         if candidates:
             for checkpoint in candidates:
-                issue = _verify_checkpoint_anchor(checkpoint, keyring, now, honoured_bootstraps)
+                issue = _verify_checkpoint_anchor(
+                    checkpoint, keyring, now, honoured_bootstraps, bridge_by_hash.get(current)
+                )
                 if issue is None:
                     if anchors_used is not None:
                         anchors_used.append(checkpoint)

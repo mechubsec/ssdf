@@ -389,7 +389,7 @@ of them.
 | `ssdf_public` | public MCP (guest 703) | `ssdf_public.*` **only** | — |
 | `ssdf_view_definer` | public views | `graph_*`, `view_pseudonym_key` | — |
 | `ssdf_audit` | both MCP tiers | — | `audit` (insert only) |
-| `ssdf_audit_verify` | offline verifier | `audit` | — |
+| `ssdf_audit_verify` | offline verifier; both MCP tiers at startup | `audit`, `audit_evidence`, `audit_checkpoints`, `policy_drift` | — |
 
 `005` granted `ALTER DELETE` to `ssdf_entity`; `011` revokes it, so only
 `ssdf_entity_maint` can delete rows (checked live on 2026-10-17).

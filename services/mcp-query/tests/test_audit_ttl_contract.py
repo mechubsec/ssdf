@@ -28,6 +28,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,6 +42,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import checkpoint_audit  # noqa: E402
+from ssdf_common.config import Secret  # noqa: E402
+from ssdf_mcp_query.audit import _seed_last_hash  # noqa: E402
 from ssdf_mcp_query.audit_chain import compute_row_hash  # noqa: E402
 from ssdf_mcp_query.checkpoint_verify import (  # noqa: E402
     Checkpoint,
@@ -309,3 +312,71 @@ def test_documented_seed_query_returns_the_chain_tail(raw, archived_slice, live_
 
     expected = (rows[live_slice] or rows[archived_slice])[-1]["row_hash"]
     assert [tail[0] for tail in tails] == [expected]
+
+
+# Startup seeding (audit._seed_last_hash) against real tables. `archived` and `live` are
+# the parts of one five-row chain each table holds; `checkpoints` are the rows whose hash
+# a daily checkpoint signed, dated an hour after the row.
+@pytest.mark.parametrize(
+    "archived, live, checkpoints, expected",
+    [
+        (slice(0, 5), slice(0, 0), [], 4),
+        (slice(0, 5), slice(0, 0), [2, 4], 4),
+        (slice(0, 5), slice(0, 0), [2], 4),
+        (slice(0, 3), slice(0, 0), [1, 4], 4),
+        (slice(0, 0), slice(0, 0), [4], 4),
+        (slice(0, 3), slice(2, 5), [], 4),
+        (slice(0, 0), slice(0, 0), [], None),
+    ],
+    ids=[
+        "only in the archive",
+        "archive and checkpoint agree",
+        "archive is ahead of the checkpoint",
+        "archive lost the end the checkpoint signed",
+        "only a checkpoint is left",
+        "live rows remain",
+        "no records anywhere",
+    ],
+)
+def test_startup_seed_finds_the_end_of_the_chain(
+    raw, monkeypatch, archived, live, checkpoints, expected
+):
+    infra = Path(__file__).resolve().parents[3] / "infra/clickhouse"
+    for name, migration in [
+        ("ssdf.audit_evidence", "023_audit_evidence.sql"),
+        ("ssdf.audit_checkpoints", "022_audit_checkpoints.sql"),
+    ]:
+        create = (infra / migration).read_text().split(f"CREATE TABLE IF NOT EXISTS {name}", 1)[1]
+        raw.command(f"CREATE TABLE IF NOT EXISTS {name}{create.split(';', 1)[0]}")
+    raw.command("CREATE TABLE IF NOT EXISTS ssdf.audit AS ssdf.audit_evidence")
+
+    tier = uuid.uuid4().hex  # its own chain, apart from every other test's rows
+    start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)
+    rows, prev = [], ""
+    for i in range(5):
+        # The last two share a millisecond, so ts alone cannot order them.
+        row = dict(_row(i, start + dt.timedelta(days=min(i, 3)), prev), tier=tier)
+        row["row_hash"] = prev = compute_row_hash(prev, row)
+        rows.append(row)
+    for table_name, table_rows in [("ssdf.audit_evidence", archived), ("ssdf.audit", live)]:
+        if rows[table_rows]:
+            values = [[row[c] for c in _COLUMNS] for row in rows[table_rows]]
+            raw.insert(table_name, values, column_names=_COLUMNS)
+    for i in checkpoints:
+        signed_at = _format_checkpoint_ts(rows[i]["ts"] + dt.timedelta(hours=1))
+        raw.insert(
+            "ssdf.audit_checkpoints",
+            [[tier, "", i + 1, rows[i]["row_hash"], signed_at, "sig", "key"]],
+            column_names=checkpoint_audit._CHECKPOINT_COLUMNS,
+        )
+
+    monkeypatch.setattr("clickhouse_connect.get_client", lambda **_: raw)
+    config = SimpleNamespace(
+        ch_audit_verify_password=Secret("unused"),
+        ch_host="127.0.0.1",
+        ch_port=8123,
+        ch_database="ssdf",
+        ch_secure=False,
+        ch_ca_file=None,
+    )
+    assert _seed_last_hash(config, tier) == ("" if expected is None else rows[expected]["row_hash"])
