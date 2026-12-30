@@ -1746,3 +1746,74 @@ def test_an_edited_archived_head_does_not_anchor():
     archived[-1] = {**archived[-1], "principal": "someone-else"}
     issues = verify_tier(live, [checkpoint], archived, keyring, _ROWS_EXPIRED, False)
     assert "missing_predecessor" in {i["type"] for i in issues}
+
+
+def _partly_expired(checkpoint_at: int = -1, now: dt.datetime = _ROWS_EXPIRED):
+    """Five old rows whose first has expired from ssdf.audit while the rest are still live;
+    the only checkpoint signs row ``checkpoint_at``. Returns (live, archived, checkpoint,
+    keyring)."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    signing_key = Ed25519PrivateKey.generate()
+    archived = _chain(5)
+    checkpoint = _signed_checkpoint(
+        signing_key, archived[checkpoint_at]["row_hash"], "2026-07-03T00:00:00.000Z", row_count=5
+    )
+    ring = _keyring(signing_key.public_key().public_bytes_raw())
+    return [dict(r) for r in archived[1:]], archived, checkpoint, ring
+
+
+def test_partly_expired_chain_signed_on_a_live_row_is_clean():
+    """The signed head is still live, so walking back from the gap finds no checkpoint.
+    Its hash links still reach the expired row, whose archived copy proves its age."""
+    from ssdf_mcp_query.checkpoint_orchestrator import compute_next_checkpoint
+
+    live, archived, checkpoint, keyring = _partly_expired()
+    assert verify_tier(live, [checkpoint], archived, keyring, _ROWS_EXPIRED) == []
+
+    (call,) = _chain(1, first_prev=live[-1]["row_hash"])
+    call["ts"] = _ROWS_EXPIRED
+    call["row_hash"] = compute_row_hash(call["prev_hash"], call)
+    issues = verify_tier([*live, call], [checkpoint], archived, keyring, _ROWS_EXPIRED, False)
+    assert issues == []
+    assert compute_next_checkpoint([*live, call], checkpoint.__dict__).row_count == 6
+
+
+def test_partly_expired_chain_without_a_trusted_signature_reports_the_gap():
+    live, archived, checkpoint, _ = _partly_expired()
+    for checkpoints, ring in (([], {}), ([checkpoint], None), ([checkpoint], _OTHER_KEYRING)):
+        issues = verify_tier(live, checkpoints, archived, ring, _ROWS_EXPIRED)
+        assert {"missing_predecessor", "unreachable"} <= {i["type"] for i in issues}
+
+
+def test_partly_expired_chain_needs_an_intact_archived_copy_old_enough_to_expire():
+    live, archived, checkpoint, keyring = _partly_expired()
+    edited = [{**archived[0], "principal": "someone-else"}, *archived[1:]]
+    too_early = dt.datetime(2026, 8, 29, tzinfo=dt.timezone.utc)  # 80 days: archived, not expired
+    for bridge, now in (
+        (archived[1:], _ROWS_EXPIRED),
+        (edited, _ROWS_EXPIRED),
+        (archived, too_early),
+    ):
+        issues = verify_tier(live, [checkpoint], bridge, keyring, now)
+        assert "missing_predecessor" in {i["type"] for i in issues}
+
+
+def test_signature_on_a_live_row_does_not_reach_past_an_edited_or_missing_row():
+    live, archived, checkpoint, keyring = _partly_expired()
+    edited = [live[0], {**live[1], "tool": "TAMPERED"}, *live[2:]]
+    issues = verify_tier(edited, [checkpoint], archived, keyring, _ROWS_EXPIRED)
+    assert {"content_edit", "missing_predecessor"} <= {i["type"] for i in issues}
+
+    issues = verify_tier([live[0], *live[2:]], [checkpoint], archived, keyring, _ROWS_EXPIRED)
+    assert {"type": "missing_predecessor", "row_hash": live[0]["row_hash"]} in issues
+
+
+def test_rows_after_the_signed_one_are_not_vouched_for():
+    """A signature covers only what came before it, so an archived copy alone does not
+    excuse a later gap."""
+    live, archived, checkpoint, keyring = _partly_expired(checkpoint_at=2)
+    bridge = [archived[0], archived[3]]
+    issues = verify_tier([*live[:2], live[3]], [checkpoint], bridge, keyring, _ROWS_EXPIRED)
+    gaps = [i for i in issues if i["type"] in ("missing_predecessor", "unreachable")]
+    assert {i["row_hash"] for i in gaps} == {live[3]["row_hash"]}
