@@ -4,6 +4,7 @@ Release details are on the [releases page](https://github.com/mechubsec/ssdf/rel
 
 ## Unreleased
 
+- The single-host systemd profile works as documented; a drop-in points the MCP server at the local ClickHouse.
 - OPNsense firewall logs are parsed into `ssdf.events`.
 - `scripts/deploy.sh` deploys a guest from `origin/main` and shows drift; dependencies are hash-pinned wheels.
 - MCP: `rule_usage` reports log coverage, `fabric_status` reports the deployed revision, and the server accepts the names its nginx edge serves.

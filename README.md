@@ -47,8 +47,8 @@ CH_USER=default CH_PASSWORD="$admin_password" python3 scripts/run_migrations.py
 # Start the server.
 set -a; . ~/.config/ssdf/secrets.env; set +a
 cd services/mcp-query
-CH_PASSWORD="$RO_PW" CH_AUDIT_PASSWORD="$AUDIT_PW" MCP_AUDIT_REQUIRED=1 \
-  MCP_AUTH_TOKEN_LOCAL_ONLY=1 MCP_BIND=127.0.0.1 \
+CH_PASSWORD="$RO_PW" CH_AUDIT_PASSWORD="$AUDIT_PW" CH_AUDIT_VERIFY_PASSWORD="$AUDIT_VERIFY_PW" \
+  MCP_AUDIT_REQUIRED=1 MCP_AUTH_TOKEN_LOCAL_ONLY=1 MCP_BIND=127.0.0.1 \
   uv run --locked python -m ssdf_mcp_query.server
 ```
 

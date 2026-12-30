@@ -12,10 +12,8 @@ exclude_slash_tmp = true
 [mcp_servers.gbrain]
 enabled = false
 
-[mcp_servers.unifi-mcp]
-enabled = true
-enabled_tools = ["health_check", "list_sites", "get_site_health_summary", "get_site_inventory", "get_network_topology", "list_devices_by_type", "get_device_details", "get_device_statistics"]
-default_tools_approval_mode = "writes"
+[mcp_servers.prod-labmode-unifi]
+enabled = false
 
 [mcp_servers.openaiDeveloperDocs]
 enabled = true

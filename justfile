@@ -28,21 +28,8 @@ deploy guest *args:
     ./scripts/deploy.sh {{guest}} {{args}}
 
 demo:
-    @echo "Starting SSDF single-host profile..."
-    @echo ""
-    @echo "To use the systemd single-host profile (ClickHouse + migrations + MCP Query):"
-    @echo "  1. Copy unit files to /etc/systemd/system/"
-    @echo "     sudo cp infra/clickhouse/ssdf-clickhouse.service /etc/systemd/system/"
-    @echo "     sudo cp infra/clickhouse/ssdf-migrate.service /etc/systemd/system/"
-    @echo "     sudo cp infra/clickhouse/ssdf-single-host.target /etc/systemd/system/"
-    @echo "     sudo cp services/mcp-query/infra/ssdf-mcp-query.service /etc/systemd/system/"
-    @echo "  2. Create /etc/ssdf/ch-migrate-password (root-owned, 0600) with the migration runner's CH password"
-    @echo "  3. Enable and start: sudo systemctl enable ssdf-single-host.target && sudo systemctl start ssdf-single-host.target"
-    @echo ""
-    @echo "For more details, see infra/clickhouse/README.md"
-    @echo ""
-    @echo "Note: For development/testing without systemd, run migrations manually:"
-    @echo "  CH_NATIVE_PORT=9000 python3 scripts/run_migrations.py"
+    @echo "Single-host profile: follow the steps in infra/clickhouse/README.md (Single-Host Profile)."
+    @echo "Without systemd: follow \"How to install\" in README.md."
 
 guard: lint test
 
