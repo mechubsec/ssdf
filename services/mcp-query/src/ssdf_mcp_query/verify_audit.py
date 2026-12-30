@@ -661,6 +661,27 @@ def _select_checkpoint_anchors(
     return anchors, issues
 
 
+def _signed_predecessors(
+    verified_checkpoints: list[Checkpoint], by_hash: dict[str, dict]
+) -> set[str]:
+    """The ``prev_hash`` where each signed, still-live head's own history leaves
+    ``ssdf.audit``. Every row on the way back must recompute to its stored hash, so
+    the signature on the head covers that ``prev_hash`` too. A bootstrap signs a head
+    that is already gone, so it has no live history to follow."""
+    ends: set[str] = set()
+    visited: set[str] = set()
+    for checkpoint in verified_checkpoints:
+        row = None if is_bootstrap(checkpoint) else by_hash.get(checkpoint.head_row_hash)
+        while row is not None and row["row_hash"] not in visited:
+            visited.add(row["row_hash"])
+            if compute_row_hash(row["prev_hash"], row) != row["row_hash"]:
+                break
+            if row["prev_hash"] not in by_hash:
+                ends.add(row["prev_hash"])
+            row = by_hash.get(row["prev_hash"])
+    return ends
+
+
 def verify_tier(
     rows: list[dict],
     checkpoints: list[Checkpoint] = (),
@@ -811,6 +832,18 @@ def verify_tier_detailed(
             honoured_bootstraps,
             anchors_used,
         )
+        # While a chain is only partly expired, the one checkpoint over the expired rows
+        # can sit on a row that is still live, where walking back from the gap never
+        # meets it. Its signature covers the expired row's hash; the archived copy of
+        # that row must still show that it was old enough to expire.
+        unanchored = dangling - anchor_hashes
+        if unanchored:
+            anchor_hashes |= {
+                row_hash
+                for row_hash in unanchored & _signed_predecessors(verified_checkpoints, by_hash)
+                if row_hash in bridge_by_hash
+                and _bridge_row_vouches_for_head(bridge_by_hash[row_hash], now)
+            }
         # Already reported once above, from the verified list.
         issues.extend(i for i in anchor_issues if i["type"] != "invalid_bootstrap")
 
