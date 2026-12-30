@@ -9,135 +9,97 @@
 
 <h1 align="center">ssdf</h1>
 
-<p align="center">a mechub project — Sovereign Security Data Fabric — minimal, AI-native, MCP-driven</p>
+<p align="center">
+  <a href="https://github.com/mechubsec/ssdf/releases"><img alt="ssdf version" src="https://img.shields.io/github/v/release/mechubsec/ssdf?label=ssdf&color=BA3909"></a>
+  <a href="https://github.com/mechubsec/ssdf/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mechubsec/ssdf/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-393834.svg"></a>
+</p>
 
-A minimal, AI-native security data platform built from scratch to power conversational / agent-based management of security products (NGFWs, SASE, IDaaS, XDR, etc.) through MCP tools driven by multiple LLMs.
+SSDF (Sovereign Security Data Fabric) is a self-hosted data platform for firewall and security logs. Vector normalizes the logs, ClickHouse stores them, and LLM agents query them through read-only MCP tools.
 
-Two principles shape every design decision:
+## How to install
 
-- **AI-native, not AI-bolted-on.** The data model, APIs, and tooling exist so that LLM agents can query, correlate, and act on security data via MCP. Human UIs are secondary; the MCP tool surface is the primary product.
-- **Sovereign.** All data and inference stay under the operator's control (self-hosted, no mandatory SaaS). Do not introduce hard dependencies on external/cloud SIEM/XDR platforms (e.g. Wazuh, Splunk, cloud-only LLM APIs). LLM and storage backends must be swappable, with self-hosted options as first-class citizens. "Minimal" is a hard constraint — prefer the smallest thing that works over feature-complete frameworks.
+These steps give you a trial on one machine: the database schema and the MCP query server on `127.0.0.1`, with no log data. A production install puts each component on its own host under systemd; see [deployment](docs/reference.md#deployment).
 
-## Stack
+### Manual
 
-- **Ingest = Vector (VRL transforms)** — vendor syslog normalized to ECS-ish events at ingest. Vendor log formats live ONLY in `infra/vector/vector.toml`. See [Ingest sources](#ingest-sources) for the port map.
-- **Storage = ClickHouse** — `ssdf.events` (events), `ssdf.entities`/`ssdf.entity_edges` (entity graph), topology observations, `ssdf.audit`. The swappable-backend seam is the Python store classes (graphstore/entitystore), not a Rust fabric.
-- **Services + MCP layer = Python** (`services/*`, uv + FastMCP) — resolvers (topo, entity, policy, public-metrics, health) on systemd timers, and the MCP tool surface in two tiers, sovereign (`:30032`) and public (`:30033`), behind an nginx TLS edge.
-- **Rust is permitted, not doctrine** — use it where a future component is genuinely performance-critical; nothing in SSDF is Rust today. `rust-junosmcp` remains the external reference implementation, not part of this repo.
-- **No Docker.** Each component is a plain systemd unit on its own host; the reference deployment uses one container per role. Nothing in the design depends on that particular substrate.
+You need Linux, bash, `git`, `openssl`, Python 3.11 or later, [uv](https://docs.astral.sh/uv/), and a ClickHouse server on the same machine (tested with 26.9, HTTP on 8123 and native on 9000) with `clickhouse-client` and an admin account that may create users. Run the commands in bash.
 
-## Benchmarks
+```bash
+git clone https://github.com/mechubsec/ssdf && cd ssdf
+(cd services/mcp-query && uv sync --locked)
 
-SSDF includes two benchmark packages for evaluating LLM tool-calling accuracy:
+# Passwords for the database accounts and the server token, in a file only you can read.
+# Run this once: the accounts keep the passwords from the first migration run.
+(umask 077; mkdir -p ~/.config/ssdf
+ { for name in ARCHIVER AUDIT_EXPORT AUDIT AUDIT_VERIFY CHECKPOINT DEFINER DRIFT ENTITY_MAINT ENTITY \
+     EVENTS_EXPORT EVENTS_OCSF_DEFINER FLOWTUPLES HEALTH OCSF_DEFINER PUBLIC PUBMETRICS RO RULEUSAGE TOPO
+   do echo "${name}_PW=$(openssl rand -hex 24)"; done
+   for half in HI LO; do echo "VIEW_PSEUDONYM_KEY_$half=$(od -An -N8 -tu8 /dev/urandom | tr -d ' ')"; done
+   echo "MCP_AUTH_TOKEN=$(openssl rand -hex 32)"
+ } > ~/.config/ssdf/secrets.env)
 
-- **NL→SQL benchmark** (`services/evals/`) — evaluates translation of natural language to ClickHouse SQL queries against SSDF's firewall log data. See `services/evals/BENCHMARK.md` for details. **This benchmark is domain-specific to SSDF's data model** and is not suitable for general SQL generation evaluation.
+# Create the schema and accounts. CH_USER is your admin account.
+set -a; . ~/.config/ssdf/secrets.env; set +a
+read -rsp 'ClickHouse admin password: ' admin_password; echo
+CH_USER=default CH_PASSWORD="$admin_password" python3 scripts/run_migrations.py
 
-- **Tool-call benchmark** ([mechubbench](https://github.com/mechubsec/mechubbench)) — evaluates routing to network automation tools (config management, policy auditing) on general firewall scenarios. This is a **separate repository** and is not included in SSDF—it's for general network automation evaluation, not SSDF-specific SQL queries.
-
-Why two separate benchmarks? Per Conway's Law, the NL→SQL benchmark belongs in SSDF (it requires SSDF's ClickHouse schema and data), while tool-call benchmarks for general network automation belong in the shared `mechubbench` repo. The two test different skills: SQL generation vs. tool routing.
-
-## Architecture
-
-Data flows one direction; LLM agents are read-only consumers via MCP:
-
+# Start the server.
+set -a; . ~/.config/ssdf/secrets.env; set +a
+cd services/mcp-query
+CH_PASSWORD="$RO_PW" CH_AUDIT_PASSWORD="$AUDIT_PW" MCP_AUDIT_REQUIRED=1 \
+  MCP_AUTH_TOKEN_LOCAL_ONLY=1 MCP_BIND=127.0.0.1 \
+  uv run --locked python -m ssdf_mcp_query.server
 ```
-security products ──────► Vector VRL ──────► ClickHouse ──────► MCP tools
-  SRX / PAN-OS / UniFi     normalize at        events + entity      sovereign + public
-  Proxmox / Junos syslog   ingest              graph + audit               ▲
-                                                                           │
-                     resolvers: topo · entity · policy          LLM agents (multi-LLM)
-                                public-metrics · health
+
+From another terminal, `curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:30032/mcp` prints `401`: the server is up and refuses callers without the token.
+
+### With an AI agent
+
+Paste this into your AI coding agent:
+
+```text
+Set up a trial of SSDF from https://github.com/mechubsec/ssdf on this machine: the
+ClickHouse schema and the MCP query server on 127.0.0.1, with no log ingest.
+It needs Linux, bash, git, openssl, Python 3.11 or later, uv, and a ClickHouse server on
+this machine with clickhouse-client and an admin account that may create users.
+Check these first and tell me what is missing.
+Clone the repository and follow "Manual" in its README, in bash. Create
+~/.config/ssdf/secrets.env only if it does not exist, and never print it or its values.
+Never ask me for a password or key in this chat. Give me the "Create the schema and
+accounts" commands to run in my own terminal, because they ask for the admin password.
+Wait until I tell you what the last line of the output was.
+Ask for my approval, then start the server in the background and run the curl check.
+It must print 401. Do not use the server's token or connect to it as an MCP client:
+it is for models that run on my own hardware.
 ```
 
-## MCP tiers
+## How to use
 
-The MCP tool surface (`services/mcp-query`) runs as two separate processes behind
-the nginx edge, not one server with a permission flag:
+Point an MCP client at `http://127.0.0.1:30032/mcp` (streamable HTTP) and send `Authorization: Bearer <MCP_AUTH_TOKEN>`. This is the **sovereign** tier: use it only from a model running on hardware you control.
 
-- **Sovereign (`:30032`)** — the full tool set: raw flow/log queries, arbitrary
-  guarded SQL, topology and entity resolution, configured-policy and rule-history
-  tools, change-impact analysis, and ingest/fabric liveness. Tokens for this tier
-  must carry a `local_only` attestation, so a hosted-model credential cannot
-  authenticate to it at all.
-- **Public (`:30033`)** — a separate process, separate ClickHouse user/database
-  (`ssdf_public`), and secure-by-default: every data class a tool can return
-  (`security_log`, `firewall_config`, `topology`, `identity`, `metrics`) starts
-  labeled `sovereign`, and only `topology`, `identity`, and `metrics` can be
-  flipped to `shareable` by an operator-supplied classification file
-  (`MCP_CLASSIFICATION_FILE`, see `services/mcp-query/infra/ssdf-mcp-public.service`).
-  A tool is only registered on this tier if *every* data class it can return is
-  `shareable`. With no classification file, the public tier registers **zero**
-  tools. Raw log/flow queries (`query_flows`, `describe_schema`, `top_talkers`)
-  and arbitrary SQL (`run_sql`) can never be shareable — `run_sql` is excluded
-  outright regardless of configuration — so the public tier never exposes raw
-  security-log or firewall-config data. The tools that *can* become shareable are
-  entity resolution and topology adjacency (`get_entity`, `locate`, `neighbors`,
-  `find_path`, `topology_snapshot`) and de-identified aggregate metrics
-  (`metric_timeseries`, `top_series`, `entity_metric_timeseries`, which use
-  opaque per-entity surrogates, not real IP/MAC). Tools that return any
-  `firewall_config` data (e.g. `enforcement_points`) stay sovereign-only even
-  then, since `firewall_config` is not configurable. A fixed set — access/audit
-  tools (`explain_access`, `configured_policies`, `observed_by`, `reidentify`,
-  `recent_alerts`, `alert_counts`, `rule_history`, `rule_usage`, `unused_rules`, `explain_rule`,
-  `change_impact`) and liveness tools (`ingest_status`, `fabric_status`) — is
-  never constructed on the public process at all, not just filtered out. See
-  `services/mcp-query/src/ssdf_mcp_query/classification.py` and `server.py` for
-  the authoritative tool/data-class mapping.
+| Tools | What they answer |
+| --- | --- |
+| `describe_schema`, `query_flows`, `top_talkers`, `zone_matrix`, `run_sql` | Traffic and log queries; `run_sql` takes guarded `SELECT` only |
+| `get_entity`, `locate`, `neighbors`, `find_path`, `topology_snapshot` | Who and where |
+| `explain_access`, `configured_policies`, `rule_usage`, `unused_rules`, `change_impact`, `policy_drift` | What the firewall rules allow and do |
+| `ingest_status`, `fabric_status`, `whoami` | Health and your own token |
 
-## Deployment
+| Setting | Effect |
+| --- | --- |
+| `MCP_PORT`, `MCP_BIND` | Listen address; default `0.0.0.0:30032` |
+| `MCP_TOKENS_FILE` | One token per agent instead of `MCP_AUTH_TOKEN`; see [token format](services/mcp-query/infra/tokens.README.md) |
+| `MCP_TIER=public` | Restricted tier; exposes only `whoami` until you [mark data shareable](docs/reference.md#mcp-tiers) |
+| `CH_HOST`, `CH_SECURE=1` | ClickHouse on another host, which requires TLS |
 
-SSDF ships as a **reference deployment**, not a quick-start installer: each
-component (ClickHouse, Vector, the Python services, nginx) is a separate
-systemd unit on its own host, applied by the scripts and unit files in
-`infra/` and `services/*/infra/`, with TLS termination per
-[`infra/nginx/`](infra/nginx/). There is no single install command and no
-Docker Compose path (see [CONTRIBUTING.md](CONTRIBUTING.md)). For dev-only
-setup (syncing the Python projects and pre-commit hooks), see
-[CONTRIBUTING.md's Setup section](CONTRIBUTING.md#setup); for ingest
-onboarding per vendor, see [`onboarding/`](onboarding).
+The tools return data once logs arrive: see [ingest sources](docs/reference.md#ingest-sources) and the [onboarding guides](onboarding). The design, deployment, ingest ports, tiers and benchmarks are in the [reference](docs/reference.md).
 
-## Ingest sources
+## Version history
 
-| Port | Proto | Source | Notes |
-|---|---|---|---|
-| 514 | UDP | SRX flow (`security log`) | high volume, individually disposable |
-| 515 | UDP | PAN-OS | |
-| 516 | UDP | UniFi | CEF |
-| 517 | UDP | Proxmox host syslog | pve auth + admin actions via rsyslog |
-| 518 | UDP | Junos system syslog | commits, rollbacks, logins — `system syslog host` |
-| 519 | TCP/UDP | OPNsense firewall log (`filterlog`) | shares the generic host-log port |
-
-All are device telemetry, mostly over UDP: high volume, and losing an individual
-record is tolerable.
-
-### The MCP control-plane audit trail does not arrive here
-
-Audit records from the `rust*mcp` servers — who asked an MCP server to change
-what, which second principal approved it — do **not** come through Vector. They
-are written directly into `ssdf.audit` as hash-chained rows, per
-[`docs/audit-evidence-contract-v1.md`](docs/audit-evidence-contract-v1.md) and
-[`docs/audit-evidence-ingestion.md`](docs/audit-evidence-ingestion.md).
-
-That is deliberate. A syslog path was proposed and rejected: it is cheaper, but
-syslog records are unchained, and the value of this trail is that tampering is
-detectable. The producing side ships in
-[mecmcp](https://github.com/mechubsec/mecmcp) as `mecmcp-audit`, which
-writes hash-chained segments straight into `ssdf.audit` over HTTP with a durable
-outbox and retry ([mecmcp#292](https://github.com/mechubsec/mecmcp/issues/292),
-closed 2026-08-24).
-
-SSDF owns the schema; mecmcp produces against it. That split is why this repo
-stays Python while the vendor-control servers stay Rust — the contract is the
-integration point, not a shared runtime.
-
-`ssdf.audit` is therefore the single place to ask "who did what" — SSDF's own
-MCP servers (`tier="sovereign"`) and the `rust*mcp` family alike. `ssdf.events`
-is device telemetry only.
+Versions and the features added in each one are in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-<p align="center">
-  <img src="docs/assets/mechub-mark.svg" width="28" alt=""><br>
-  <sub><code>a mechub project</code><br>
-  <a href="https://github.com/mechubsec">github.com/mechubsec</a></sub>
-</p>
+> **Unofficial / community project.** This is an independent project. It is not affiliated with, endorsed by, sponsored by or supported by Hewlett Packard Enterprise, Juniper Networks, Palo Alto Networks, Ubiquiti, Proxmox Server Solutions or Deciso. Product names and trademarks belong to their owners and are used only to say what this software works with. For product support and licensing, contact the vendor.
+
+<p align="center"><sub>a mechub project · <a href="https://github.com/mechubsec">github.com/mechubsec</a></sub></p>
