@@ -1,0 +1,34 @@
+# Changelog
+
+Release details are on the [releases page](https://github.com/mechubsec/ssdf/releases).
+
+## Unreleased
+
+- OPNsense firewall logs are parsed into `ssdf.events`.
+- `scripts/deploy.sh` deploys a guest from `origin/main` and shows drift; dependencies are hash-pinned wheels.
+- MCP: `rule_usage` reports log coverage, `fabric_status` reports the deployed revision, and the server accepts the names its nginx edge serves.
+- Audit evidence: verification covers live and archived rows and reports more kinds of gaps.
+- Migrations run on an empty database and without a terminal.
+- Fixes to Junos global and full-hostname rule matching, the policy rollups, policy-drift queries and flows without a byte count.
+
+## 0.2.0 - 2026-08-27
+
+- Token files store SHA-256 digests; `mint_token` creates tokens. Re-mint plaintext tokens.
+- Optional per-principal call and concurrency limits.
+- Audit rows record client name, model and actor type.
+
+## 0.1.2 - 2026-08-27
+
+- SQL builders run against a real ClickHouse in CI.
+- Fixed a `DateTime64` type mismatch on ClickHouse 24.8.
+- Eval questions for four more tools.
+
+## 0.1.1 - 2026-08-26
+
+- CI covers every service.
+- Eval tool registry and three deploy scripts brought up to date.
+
+## 0.1.0 - 2026-08-26
+
+- First tagged release.
+- Fixed short time windows silently returning no results.

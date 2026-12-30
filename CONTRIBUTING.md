@@ -3,8 +3,8 @@
 Thanks for considering a contribution. SSDF (Sovereign Security Data Fabric) is
 an AI-native security data platform — part of the [mechub](https://github.com/mechubsec)
 family of open-source, self-hosted network-security tooling. See
-[README.md](README.md) for the architecture and the two principles that shape
-every design decision here: **AI-native, not AI-bolted-on**, and **sovereign**
+[docs/reference.md](docs/reference.md) for the architecture and the two principles that
+shape every design decision here: **AI-native, not AI-bolted-on**, and **sovereign**
 (all data and inference stay under the operator's own infrastructure — local
 ClickHouse, local Vector ingest, swappable LLM/storage backends, no mandatory
 SaaS dependency). Nothing you contribute should introduce a hard dependency on
@@ -25,7 +25,7 @@ a human in the loop.
 - **No Docker / no docker-compose.** This repo deliberately runs each
   component (ClickHouse, Vector, nginx, the Python services) as a plain
   systemd unit on its own host in the reference deployment — see the "Stack"
-  section of [README.md](README.md). Don't add a docker-compose-based dev
+  section of [docs/reference.md](docs/reference.md#stack). Don't add a docker-compose-based dev
   workflow; it would describe a topology this project doesn't run.
 
 ## Repository layout
