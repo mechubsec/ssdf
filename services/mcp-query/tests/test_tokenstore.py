@@ -72,6 +72,29 @@ def test_owner_only_token_file_is_accepted(tmp_path, mode):
     assert_file_mode_private(f)  # must not raise
 
 
+@pytest.mark.parametrize("mode", [0o440, 0o400])
+def test_systemd_credential_is_accepted(tmp_path, monkeypatch, mode):
+    """systemd 257 grants access by ACL, whose mask shows up as group read."""
+    f = _write(tmp_path, {digest_for("t"): {"principal": "p"}}, mode=mode)
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    assert_file_mode_private(f)  # must not raise
+
+
+@pytest.mark.parametrize("mode", [0o444, 0o460, 0o450])
+def test_exposed_systemd_credential_is_refused(tmp_path, monkeypatch, mode):
+    f = _write(tmp_path, {digest_for("t"): {"principal": "p"}}, mode=mode)
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    with pytest.raises(InsecureTokenFileError):
+        assert_file_mode_private(f)
+
+
+def test_group_readable_file_outside_the_credentials_directory_is_refused(tmp_path, monkeypatch):
+    f = _write(tmp_path, {digest_for("t"): {"principal": "p"}}, mode=0o440)
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path / "credentials"))
+    with pytest.raises(InsecureTokenFileError):
+        assert_file_mode_private(f)
+
+
 def test_loader_refuses_a_readable_token_file(tmp_path, monkeypatch):
     """Fail closed at startup: by the time it serves, exposure has happened."""
     f = _write(tmp_path, {digest_for("t"): {"principal": "p"}}, mode=0o644)
