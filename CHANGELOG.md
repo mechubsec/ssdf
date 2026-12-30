@@ -9,6 +9,7 @@ Release details are on the [releases page](https://github.com/mechubsec/ssdf/rel
 - `scripts/deploy.sh` deploys a guest from `origin/main` and shows drift; dependencies are hash-pinned wheels.
 - MCP: `rule_usage` reports log coverage, `fabric_status` reports the deployed revision, and the server accepts the names its nginx edge serves.
 - Audit evidence: verification covers live and archived rows and reports more kinds of gaps.
+- Audit chain: a server that was quiet for more than 90 days continues its chain from the archive or the newest checkpoint instead of starting a new one. It does not start if it cannot read them.
 - Migrations run on an empty database and without a terminal.
 - Fixes to Junos global and full-hostname rule matching, the policy rollups, policy-drift queries and flows without a byte count.
 

@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import threading
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 
@@ -222,3 +223,48 @@ def test_make_ch_auditor_fails_closed_when_required_and_password_unset():
     not silently fall back to the no-op auditor."""
     with pytest.raises(ConfigError):
         make_ch_auditor(_FakeConfig(ch_audit_password=None, audit_required=True))
+
+
+class _SeedClient:
+    """Stands in for ClickHouse at startup: canned rows per table, or an error."""
+
+    def __init__(self, rows: dict):
+        self._rows = rows
+
+    def query(self, sql, parameters=None):
+        # The outer FROM comes last: the checkpoint query has the archive in a subquery.
+        table = max(self._rows, key=lambda name: sql.rfind(f"FROM {name} "))
+        result = self._rows[table]
+        if isinstance(result, Exception):
+            raise result
+        return SimpleNamespace(result_rows=result)
+
+
+def _start_auditor(monkeypatch, rows: dict):
+    monkeypatch.setattr("clickhouse_connect.get_client", lambda **_: _SeedClient(rows))
+    config = _FakeConfig(ch_audit_password=Secret("a"), ch_audit_verify_password=Secret("v"))
+    return make_ch_auditor(config, tier="public")
+
+
+@pytest.mark.parametrize("unreadable", ["ssdf.audit_evidence", "ssdf.audit_checkpoints"])
+def test_startup_refuses_when_live_is_empty_and_the_archive_is_unreadable(monkeypatch, unreadable):
+    """Starting anyway would begin a second chain without anyone noticing."""
+    rows = {"ssdf.audit": [], "ssdf.audit_evidence": [], "ssdf.audit_checkpoints": []}
+    rows[unreadable] = OSError("ACCESS_DENIED")
+    with pytest.raises(RuntimeError, match="refusing to start"):
+        _start_auditor(monkeypatch, rows)
+
+
+def test_startup_does_not_need_the_archive_while_live_rows_remain(monkeypatch):
+    rows = {
+        "ssdf.audit": [("live-tail", dt.datetime(2026, 12, 1))],
+        "ssdf.audit_evidence": OSError("down"),
+        "ssdf.audit_checkpoints": OSError("down"),
+    }
+    assert _start_auditor(monkeypatch, rows)._last_hash == "live-tail"
+
+
+def test_startup_with_no_records_anywhere_starts_a_chain_and_says_so(monkeypatch, capsys):
+    rows = {"ssdf.audit": [], "ssdf.audit_evidence": [], "ssdf.audit_checkpoints": []}
+    assert _start_auditor(monkeypatch, rows)._last_hash == ""
+    assert "starting a new chain for tier 'public'" in capsys.readouterr().err

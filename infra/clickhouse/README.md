@@ -185,6 +185,26 @@ The single-host profile depends on:
 - `ssdf-migrate.service` - idempotent migration runner, one-shot
 - `ssdf-mcp-query.service` - MCP query service
 
+## The audit chain after a restart
+
+At startup the MCP server links its next audit record to its last one. It looks in
+this order, as `ssdf_audit_verify`:
+
+1. `ssdf.audit`, which keeps 90 days.
+2. `ssdf.audit_evidence`, the archive.
+3. The newest checkpoint in `ssdf.audit_checkpoints`, when the archive no longer
+   holds the record that checkpoint signed.
+
+If `ssdf.audit` has no records and either of the other two tables cannot be read,
+the server does not start, because it could begin a second chain without anyone
+noticing. The error names the tables; check that they exist and that
+`ssdf_audit_verify` has `SELECT` on them (migrations 022 and 023). A new chain
+starts only when none of the three has a record, and the server logs it.
+
+`verify_audit` accepts a chain that continues past expired records only with a
+signed checkpoint. Without checkpoints it reports `missing_predecessor` and
+`unreachable`.
+
 ## Configuration
 
 See [`MIGRATION_RUNNER.md`](../../scripts/MIGRATION_RUNNER.md) for migration runner usage.
