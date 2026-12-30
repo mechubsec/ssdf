@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 import stat
 import sys
@@ -60,9 +61,17 @@ def assert_file_mode_private(path: Path) -> None:
     Fail closed at startup, matching the Rust servers, which refuse to start on
     a token file that is not 0600. A readable secrets file is not a warning
     condition: by the time the process is serving, the exposure has happened.
+
+    A systemd credential may show group read. Newer systemd leaves the file owned
+    by root and lets the service user in by ACL, and the ACL mask is reported as
+    the group bits (0440). Its directory admits only root and that user.
     """
     mode = path.stat().st_mode
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+    exposed = stat.S_IRWXG | stat.S_IRWXO
+    credentials_directory = os.environ.get("CREDENTIALS_DIRECTORY")
+    if credentials_directory and path.parent == Path(credentials_directory):
+        exposed &= ~stat.S_IRGRP
+    if mode & exposed:
         raise InsecureTokenFileError(
             f"{path} is accessible beyond its owner (mode {stat.S_IMODE(mode):04o}); "
             "chmod 600 it. Tokens are credentials for the sovereign MCP tier."

@@ -7,7 +7,8 @@ credentials.
 
 Mode must be `0600`. The loader refuses a group- or world-readable file at
 startup rather than warning — once the process is serving, the exposure has
-already happened.
+already happened. The units pass the file through systemd `LoadCredential=`; the
+server accepts that copy even when systemd shows it as `0440`.
 
 ## Mint a token
 
