@@ -144,9 +144,11 @@ sudo sh -c 'umask 077
   for half in HI LO; do echo "VIEW_PSEUDONYM_KEY_$half=$(od -An -N8 -tu8 /dev/urandom | tr -d " ")"; done
 } > /etc/ssdf/migrate-secrets.env'
 
-# The two passwords the MCP query service needs.
+# The passwords the MCP query service needs. With the verify account it continues
+# the audit chain after a restart instead of starting a new one.
 sudo sh -c 'umask 077; . /etc/ssdf/migrate-secrets.env
-printf "CH_PASSWORD=%s\nCH_AUDIT_PASSWORD=%s\n" "$RO_PW" "$AUDIT_PW" > /etc/ssdf-mcp/secrets.env'
+printf "CH_PASSWORD=%s\nCH_AUDIT_PASSWORD=%s\nCH_AUDIT_VERIFY_PASSWORD=%s\n" \
+  "$RO_PW" "$AUDIT_PW" "$AUDIT_VERIFY_PW" > /etc/ssdf-mcp/secrets.env'
 
 # A bearer token for your MCP client. The server gets only its digest.
 # local_only says this token drives a model on hardware you control.
