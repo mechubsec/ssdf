@@ -221,12 +221,15 @@ class PublicSnapshotTools:
         since = (now - _dt.timedelta(hours=self._activity)).isoformat(timespec="milliseconds")
         # Nodes come from current-state inventory, NOT the edge-derived subgraph:
         # an isolated device (no edges) is still part of the lab and must appear.
-        nodes = self._graph.nodes_by_attr(kind="device")
-        _subgraph_nodes, edges = self._graph.load_subgraph(since)
-        return build_snapshot(
+        nodes, nodes_cut = self._graph.nodes_by_attr(kind="device")
+        _subgraph_nodes, edges, edges_cut = self._graph.load_subgraph(since)
+        snapshot = build_snapshot(
             nodes,
             edges,
             now=now,
             salt=secrets.token_hex(16),
             activity_within_hours=self._activity,
         )
+        # `generated_at` is this projection's as-of time.
+        snapshot["truncated"] = snapshot["truncated"] or nodes_cut or edges_cut
+        return snapshot

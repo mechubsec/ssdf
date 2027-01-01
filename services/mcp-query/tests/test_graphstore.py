@@ -235,7 +235,7 @@ def test_nodes_by_attr_collapses_superseded_rows_for_one_device():
         def run(self, sql, params=None):
             return {"rows": rows}
 
-    out = ClickHouseGraphStore(_CH()).nodes_by_attr(kind="device")
+    out, _ = ClickHouseGraphStore(_CH()).nodes_by_attr(kind="device")
 
     assert len(out) == 2, [n["name"] for n in out]
     gateway = next(n for n in out if n["name"] == "Gateway Max")
@@ -270,7 +270,7 @@ def test_nodes_by_attr_keeps_distinct_devices_that_share_no_name():
         def run(self, sql, params=None):
             return {"rows": rows}
 
-    assert len(ClickHouseGraphStore(_CH()).nodes_by_attr(kind="device")) == 2
+    assert len(ClickHouseGraphStore(_CH()).nodes_by_attr(kind="device")[0]) == 2
 
 
 # --- Regression: same-day time windows silently returned nothing -------------
@@ -316,3 +316,37 @@ def test_subgraph_window_guard_holds_on_the_public_schema():
     )
     assert "graph_edges.last_seen >= parseDateTimeBestEffort({since:String})" in sql
     assert "AND last_seen >=" not in sql
+
+
+class _RowsCH:
+    """Returns `count` rows for whichever table the query reads."""
+
+    def __init__(self, count):
+        self.count = count
+
+    def run(self, sql, params=None):
+        if "graph_edges" in sql:
+            rows = [
+                {"edge_id": f"e{i}", "src_id": f"n{i}", "dst_id": f"n{i}b"}
+                for i in range(self.count)
+            ]
+        elif "node_id IN" in sql:
+            rows = [{"node_id": node_id} for node_id in params["ids"]]
+        else:
+            rows = [{"node_id": f"n{i}", "name": "same-device"} for i in range(self.count)]
+        return {"rows": rows}
+
+
+@pytest.mark.parametrize("count, cut", [(2, False), (3, True)])
+def test_load_subgraph_reports_a_cut_at_the_cap(count, cut):
+    nodes, edges, truncated = ClickHouseGraphStore(_RowsCH(count)).load_subgraph("x", limit=2)
+    assert truncated is cut
+    assert len(edges) == 2
+    assert len(nodes) == 4
+
+
+@pytest.mark.parametrize("count, cut", [(2, False), (3, True)])
+def test_nodes_by_attr_reports_a_cut_even_after_collapsing(count, cut):
+    nodes, truncated = ClickHouseGraphStore(_RowsCH(count)).nodes_by_attr(kind="device", limit=2)
+    assert truncated is cut
+    assert len(nodes) == 1
