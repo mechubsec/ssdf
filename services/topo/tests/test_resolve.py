@@ -1,4 +1,5 @@
-from ssdf_topo.models import Observation, node_id, HOST, DEVICE
+from ssdf_topo.models import Observation, node_id, HOST, DEVICE, RULE
+from ssdf_topo.resolver.flows import flow_to_edges
 from ssdf_topo.resolver.resolve import resolve_graph
 
 NOW = "2026-06-07T00:00:00+00:00"
@@ -267,3 +268,30 @@ def test_client_with_no_uplink_mac_creates_no_placeholder_device():
     assert attach == [], "no uplink MAC means no attachment observation"
     # the ARP/IP observation is still useful and should survive
     assert any(o.observation_type == "arp_entry" for o in obs)
+
+
+def test_flow_edges_make_hosts_only_for_addresses_and_name_rule_nodes():
+    """A zone id, rule id or talked_to edge id is not a host."""
+    flow = {
+        "src_ip": "10.64.0.5",
+        "dst_ip": "10.64.0.9",
+        "bytes": 1,
+        "flows": 1,
+        "rule_name": "allow-web",
+        "ingress_zone": "trust",
+        "egress_zone": "untrust",
+        "provider": "juniper",
+        "first_seen": NOW,
+        "last_seen": NOW,
+    }
+    later = "2026-06-07T01:00:00+00:00"
+    second = {**flow, "src_ip": "10.64.0.6", "first_seen": later, "last_seen": later}
+
+    nodes, _ = resolve_graph([], flow_to_edges([flow, second], "t_main"), "t_main")
+
+    hosts = {n["node_id"] for n in nodes if n["kind"] == HOST}
+    assert hosts == {node_id("t_main", HOST, f"ip:10.64.0.{i}") for i in (5, 6, 9)}
+    (rule,) = [n for n in nodes if n["kind"] != HOST]
+    assert rule["node_id"] == node_id("t_main", RULE, "juniper:allow-web")
+    assert (rule["kind"], rule["name"]) == (RULE, "allow-web")
+    assert (rule["first_seen"], rule["last_seen"]) == (NOW, later)
