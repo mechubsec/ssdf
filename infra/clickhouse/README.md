@@ -33,6 +33,7 @@ This directory contains ClickHouse DDL and configuration for SSDF.
 - `027_events_ocsf_authentication.sql` - OCSF Authentication export for events
 - `028_host_logs.sql` - Host logs table and per-minute sender liveness
 - `029_policy_drift.sql` - Hash-chained policy-drift verdicts and insert-only writer
+- `030_public_views_hide_segments.sql` - Public views without segment/site rows
 
 Run migrations from the repository root with:
 `python3 scripts/run_migrations.py` (see

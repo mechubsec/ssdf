@@ -46,7 +46,7 @@ There are two separate graphs, and they answer different questions:
 ```mermaid
 erDiagram
     events ||--o{ entity_edges : "aggregated into communicated_with"
-    events ||--o{ graph_edges : "talked_to / governed_by / in_zone"
+    events ||--o{ graph_edges : "talked_to / governed_by / member_of"
     topo_observations ||--o{ graph_nodes : "arp_entry / device_inventory"
     topo_observations ||--o{ entities : "ARP binding gives MAC identity"
     graph_nodes ||--o{ graph_edges : "src_id / dst_id"
@@ -208,6 +208,7 @@ DDL: `002_topology.sql`.
 |---|---|---|---|---|
 | `host` | `ip`, `mac` | `unresolved` | 1,321 | Endpoint seen in ARP or flows |
 | `device` | `name` | `role` | 24 | Network device. `role=firewall` is what `enforcement_points` selects |
+| `segment` | `name` (`<device>/<zone>`) | `segment_kind`, `device` | new | Firewall zone. `ssdf_public` views hide segment rows (030) |
 
 **`graph_edges`**: `edge_id, tenant_id, src_id, dst_id, edge_type, layer, first_seen, last_seen, confidence Float32, attrs Map`
 
@@ -215,7 +216,7 @@ DDL: `002_topology.sql`.
 |---|---|---|---|
 | `talked_to` | `flow` | `bytes`, `flows`, `provider`, `evidence` | host → host traffic, from events |
 | `governed_by` | `flow` | `rule_name`, `evidence` | flow → the rule that matched |
-| `in_zone` | `flow` | `zone`, `evidence` | host → firewall zone |
+| `member_of` | `segment` | `ip`, `device`, `zone`, `evidence` | host → zone segment (non-global addresses, per logging firewall) |
 | `has_address` | `l3` | `ip`, `evidence` | ARP binding of MAC to IP |
 
 `load_subgraph` derives nodes **from edges**, so nodes with no edges (a firewall's

@@ -1,4 +1,4 @@
-from ssdf_topo.models import Observation, node_id, HOST, DEVICE, RULE
+from ssdf_topo.models import Observation, node_id, HOST, DEVICE, RULE, SEGMENT
 from ssdf_topo.resolver.flows import flow_to_edges
 from ssdf_topo.resolver.resolve import resolve_graph
 
@@ -278,8 +278,7 @@ def test_flow_edges_make_hosts_only_for_addresses_and_name_rule_nodes():
         "bytes": 1,
         "flows": 1,
         "rule_name": "allow-web",
-        "ingress_zone": "trust",
-        "egress_zone": "untrust",
+        "zones": [("fw1", "trust", "untrust", "10.64.0.9")],
         "provider": "juniper",
         "first_seen": NOW,
         "last_seen": NOW,
@@ -291,7 +290,14 @@ def test_flow_edges_make_hosts_only_for_addresses_and_name_rule_nodes():
 
     hosts = {n["node_id"] for n in nodes if n["kind"] == HOST}
     assert hosts == {node_id("t_main", HOST, f"ip:10.64.0.{i}") for i in (5, 6, 9)}
-    (rule,) = [n for n in nodes if n["kind"] != HOST]
+    (rule,) = [n for n in nodes if n["kind"] == RULE]
     assert rule["node_id"] == node_id("t_main", RULE, "juniper:allow-web")
     assert (rule["kind"], rule["name"]) == (RULE, "allow-web")
     assert (rule["first_seen"], rule["last_seen"]) == (NOW, later)
+    segments = {n["name"]: n for n in nodes if n["kind"] == SEGMENT}
+    assert set(segments) == {"fw1/trust", "fw1/untrust"}
+    trust = segments["fw1/trust"]
+    assert trust["node_id"] == node_id("t_main", SEGMENT, "zone:fw1:trust")
+    assert trust["identifiers"] == {"name": "fw1/trust"}
+    assert trust["attrs"] == {"segment_kind": "zone", "device": "fw1"}
+    assert (trust["first_seen"], trust["last_seen"]) == (NOW, later)

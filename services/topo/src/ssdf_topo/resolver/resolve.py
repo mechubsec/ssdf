@@ -18,6 +18,8 @@ from ..models import (
     HAS_ADDRESS,
     HOSTS,
     RULE,
+    SEGMENT,
+    MEMBER_OF,
     TALKED_TO,
     GOVERNED_BY,
 )
@@ -304,11 +306,17 @@ def resolve_graph(
     for fe in flow_edges:
         edges[fe["edge_id"]] = fe
         # Only some endpoints are addresses: governed_by starts at a talked_to
-        # edge id, and zone ids get no node yet.
+        # edge id, and member_of ends at a segment.
         if fe["edge_type"] == GOVERNED_BY:
             for seen in (fe["first_seen"], fe["last_seen"]):
                 touch_node(fe["dst_id"], RULE, fe["attrs"]["rule_name"], seen)
             continue
+        if fe["edge_type"] == MEMBER_OF:
+            name = f"{fe['attrs']['device']}/{fe['attrs']['zone']}"
+            for seen in (fe["first_seen"], fe["last_seen"]):
+                segment = touch_node(fe["dst_id"], SEGMENT, name, seen)
+            segment["identifiers"]["name"] = name  # lets find_node match it by name
+            segment["attrs"].update(segment_kind="zone", device=fe["attrs"]["device"])
         host_ids = [fe["src_id"]]
         if fe["edge_type"] == TALKED_TO:
             host_ids.append(fe["dst_id"])

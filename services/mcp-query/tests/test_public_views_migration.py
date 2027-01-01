@@ -302,6 +302,27 @@ def test_graphstore_builders_run_against_the_public_view(public_client):
     public_client.query(sql, parameters=params)  # must not raise Code 47
 
 
+def test_segment_rows_are_hidden_from_the_public_views(base_url, public_client):
+    """Migration 030: segmentation shape stays sovereign."""
+    seed = (
+        "INSERT INTO ssdf.graph_nodes (node_id, tenant_id, kind, first_seen, last_seen) "
+        "VALUES ('seg', 't_contract_segments', 'segment', now(), now())",
+        "INSERT INTO ssdf.graph_edges (edge_id, tenant_id, src_id, dst_id, layer, first_seen, "
+        "last_seen) VALUES ('m', 't_contract_segments', 'h', 'seg', 'segment', now(), now())",
+    )
+    for statement in seed:
+        urllib.request.urlopen(
+            urllib.request.Request(base_url, data=statement.encode("utf-8"), method="POST"),
+            timeout=30,
+        ).read()
+    _apply(base_url, MIGRATION.with_name("030_public_views_hide_segments.sql").read_text("utf-8"))
+    for table in ("graph_nodes", "graph_edges"):
+        count = public_client.query(
+            f"SELECT count() FROM ssdf_public.{table} WHERE tenant_id = 't_contract_segments'"
+        ).result_rows[0][0]
+        assert count == 0
+
+
 def test_graphstore_role_filter_refuses_the_public_schema():
     """attrs['role'] is not selectable on the public view -- this must fail
     closed in Python before it ever reaches ClickHouse."""
