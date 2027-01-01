@@ -1,0 +1,9 @@
+<!--
+  Drop-in for /etc/clickhouse-server/config.d/: SSDF uses only the HTTP(S) and
+  native ports, so the other default listeners are turned off.
+-->
+<clickhouse>
+    <mysql_port remove="1"/>
+    <postgresql_port remove="1"/>
+    <interserver_http_port remove="1"/>
+</clickhouse>

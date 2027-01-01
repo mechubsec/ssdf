@@ -34,6 +34,7 @@ This directory contains ClickHouse DDL and configuration for SSDF.
 - `028_host_logs.sql` - Host logs table and per-minute sender liveness
 - `029_policy_drift.sql` - Hash-chained policy-drift verdicts and insert-only writer
 - `030_public_views_hide_segments.sql` - Public views without segment/site rows
+- `031_ingest_user.sql` - Insert-only user for Vector
 
 Run migrations from the repository root with:
 `python3 scripts/run_migrations.py` (see
@@ -41,7 +42,7 @@ Run migrations from the repository root with:
 is created by the runner itself, not by a numbered migration file, so a
 fresh install always has somewhere to record migration 1's completion.
 Migrations that create `CREATE USER ... BY '${VAR}'` service accounts (003,
-005, 007, 008, 009, 011, 013, 015, 018, 019, 022-027, 029) need the matching
+005, 007, 008, 009, 011, 013, 015, 018, 019, 022-027, 029, 031) need the matching
 `*_PW` environment variable set; the runner substitutes `${VAR}` /
 `${VAR:-default}` placeholders itself and refuses to run if a required
 variable is unset or empty. The full set of required variables (every
@@ -50,8 +51,8 @@ placeholder with no `:-default` across `infra/clickhouse/*.sql`) is:
 ```
 ARCHIVER_PW, AUDIT_EXPORT_PW, AUDIT_PW, AUDIT_VERIFY_PW, CHECKPOINT_PW,
 DEFINER_PW, DRIFT_PW, ENTITY_MAINT_PW, ENTITY_PW, EVENTS_EXPORT_PW,
-EVENTS_OCSF_DEFINER_PW, FLOWTUPLES_PW, HEALTH_PW, OCSF_DEFINER_PW, PUBLIC_PW,
-PUBMETRICS_PW, RO_PW, RULEUSAGE_PW, TOPO_PW, VIEW_PSEUDONYM_KEY_HI,
+EVENTS_OCSF_DEFINER_PW, FLOWTUPLES_PW, HEALTH_PW, INGEST_PW, OCSF_DEFINER_PW,
+PUBLIC_PW, PUBMETRICS_PW, RO_PW, RULEUSAGE_PW, TOPO_PW, VIEW_PSEUDONYM_KEY_HI,
 VIEW_PSEUDONYM_KEY_LO
 ```
 
@@ -63,6 +64,12 @@ share a credential across those privilege domains.
 (`HEALTH_TTL_DAYS` has a default of 30 and is optional.)
 `services/mcp-query/tests/test_run_migrations.py::test_readme_lists_every_required_placeholder`
 fails if a new migration adds a placeholder without a matching README entry.
+
+## Server config
+
+Copy the files in `config.d/` to `/etc/clickhouse-server/config.d/` and restart
+the server. `ssdf-tls.xml` enables HTTPS; `zz-ssdf-listeners.xml` turns off the
+listeners SSDF does not use.
 
 ## systemd
 
@@ -140,7 +147,7 @@ chgrp clickhouse "$file"'
 # unsigned 64-bit integers.
 sudo sh -c 'umask 077
 { for name in ARCHIVER AUDIT_EXPORT AUDIT AUDIT_VERIFY CHECKPOINT DEFINER DRIFT ENTITY_MAINT ENTITY \
-    EVENTS_EXPORT EVENTS_OCSF_DEFINER FLOWTUPLES HEALTH OCSF_DEFINER PUBLIC PUBMETRICS RO RULEUSAGE TOPO
+    EVENTS_EXPORT EVENTS_OCSF_DEFINER FLOWTUPLES HEALTH INGEST OCSF_DEFINER PUBLIC PUBMETRICS RO RULEUSAGE TOPO
   do echo "${name}_PW=$(openssl rand -hex 24)"; done
   for half in HI LO; do echo "VIEW_PSEUDONYM_KEY_$half=$(od -An -N8 -tu8 /dev/urandom | tr -d " ")"; done
 } > /etc/ssdf/migrate-secrets.env'
