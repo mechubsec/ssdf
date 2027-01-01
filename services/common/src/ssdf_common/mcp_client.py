@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from typing import Any
 
@@ -11,6 +12,10 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 from .config import McpEndpoint
+
+# Their INFO line per request fills a collector host's journal and evicts older history.
+for _name in ("httpx", "mcp"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 
 def extract_text(result: Any) -> str:
