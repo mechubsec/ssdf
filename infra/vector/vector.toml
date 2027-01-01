@@ -1713,6 +1713,16 @@ is_severe || is_unit_failure || is_coredump
 # clickhouse_host_log_lines), each of the form:
 #   [sinks.clickhouse.tls]
 #   ca_file = "/etc/vector/ssdf-ca.crt"
+#
+# Ingest auth: the live override also gives each of those three sinks its own
+# identity, the insert-only user from 031_ingest_user.sql:
+#   [sinks.clickhouse.auth]
+#   strategy = "basic"
+#   user = "ssdf_ingest"
+#   password = "<reference to CH_INGEST_PASSWORD>"
+# Write the password as a dollar-brace reference to that variable, supplied by
+# a root-only EnvironmentFile= in a Vector systemd drop-in. (The reference is
+# not spelled out here because Vector expands it even inside comments.)
 [sinks.clickhouse]
 type = "clickhouse"
 inputs = ["srx_ecs", "panos_ecs", "unifi_ips", "unifi_events", "proxmox_ecs", "junos_sys_ecs", "opnsense_ecs"]
