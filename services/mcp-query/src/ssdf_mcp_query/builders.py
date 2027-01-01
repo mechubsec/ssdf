@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import ipaddress
+
+from .rule_builders import OBSERVER_IS_DEVICE
 from .timeparse import parse_time
 
 MAX_LIMIT = 1000
@@ -10,6 +13,7 @@ TOP_MAX_LIMIT = 100
 ZONE_MATRIX_MAX_LIMIT = 500
 HOST_LOG_PATTERNS_MAX_LIMIT = 500
 HOST_LOG_PATTERNS_MAX_OFFSET = 100_000
+OBSERVED_FLOWS_MAX_DAYS = 90
 
 FLOW_COLUMNS = [
     "timestamp",
@@ -149,6 +153,84 @@ def build_zone_matrix(
         f"ORDER BY {by} DESC, from_zone, to_zone, observer LIMIT {limit + 1}"
     )
     return sql, params
+
+
+def _ipv4_range(name: str, value: str, column: str, params: dict) -> str:
+    """Condition matching ``column`` against an IPv4 address or CIDR."""
+    try:
+        network = ipaddress.IPv4Network(str(value), strict=False)
+    except ValueError as exc:
+        raise BuilderError(f"{name} must be an IPv4 address or CIDR") from exc
+    params[f"{name}_lo"] = str(network.network_address)
+    params[f"{name}_hi"] = str(network.broadcast_address)
+    return f"{column} BETWEEN toIPv4({{{name}_lo:String}}) AND toIPv4({{{name}_hi:String}})"
+
+
+def build_observed_flows(
+    src=None,
+    dst=None,
+    observer=None,
+    ingress_zone=None,
+    egress_zone=None,
+    transport=None,
+    port=None,
+    since_days=14,
+    limit=100,
+    tenant="t_main",
+):
+    """Flow tuples from the daily rollup, summed over days, one row per observer.
+
+    Fetches ``limit + 1`` rows so the caller can report truncation.
+    """
+    params: dict = {
+        "tenant": tenant,
+        "days": _clamp(since_days, 1, OBSERVED_FLOWS_MAX_DAYS),
+    }
+    conditions = [
+        "tenant_id = {tenant:String}",
+        "day >= toDate(now('UTC')) - {days:UInt16}",
+    ]
+    if src is not None:
+        conditions.append(_ipv4_range("src", src, "src_ip", params))
+    if dst is not None:
+        conditions.append(_ipv4_range("dst", dst, "dst_ip_eff", params))
+    if observer is not None:
+        params["device"] = observer
+        conditions.append(OBSERVER_IS_DEVICE)
+    for name, value in (("ingress_zone", ingress_zone), ("egress_zone", egress_zone)):
+        if value is not None:
+            params[name] = value
+            conditions.append(f"{name} = {{{name}:String}}")
+    if transport is not None:
+        params["transport"] = str(transport).lower()
+        conditions.append("transport = {transport:String}")
+    if port is not None:
+        if not 0 <= int(port) <= 65535:
+            raise BuilderError("port must be between 0 and 65535")
+        params["port"] = int(port)
+        conditions.append("dst_port = {port:UInt16}")
+
+    limit = _clamp(limit, 1, MAX_LIMIT)
+    keys = "observer, ingress_zone, egress_zone, src_ip, dst_ip, transport, dst_port, app"
+    sql = (
+        "SELECT observer_hostname AS observer, ingress_zone, egress_zone, src_ip, "
+        "dst_ip_eff AS dst_ip, transport, dst_port, app, "
+        "sum(sessions) AS sessions, sum(bytes) AS bytes, "
+        "min(first_seen) AS first_seen, max(last_seen) AS last_seen, "
+        "arraySort(groupUniqArrayArray(outcomes)) AS outcomes "
+        f"FROM ssdf.flow_tuples_daily FINAL WHERE {' AND '.join(conditions)} "
+        f"GROUP BY {keys} ORDER BY sessions DESC, {keys} LIMIT {limit + 1}"
+    )
+    return sql, params
+
+
+def build_observed_flows_through(tenant="t_main"):
+    """The last day the flow-tuple rollup has data for (NULL when it has none)."""
+    sql = (
+        "SELECT maxOrNull(day) AS through FROM ssdf.flow_tuples_daily "
+        "WHERE tenant_id = {tenant:String}"
+    )
+    return sql, {"tenant": tenant}
 
 
 # host_log_patterns message normalization, applied in this order (callers key memory

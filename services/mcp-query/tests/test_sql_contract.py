@@ -45,6 +45,8 @@ from ssdf_mcp_query.builders import (  # noqa: E402
     build_host_log_patterns,
     build_host_log_patterns_count,
     build_host_log_sources,
+    build_observed_flows,
+    build_observed_flows_through,
     build_query_flows,
     build_top_talkers,
 )
@@ -618,3 +620,78 @@ def test_rule_usage_finds_a_junos_global_rule(raw, ch):
     for rule, sessions in (("web", 11), ("web(global)", 10), ("we", 0)):
         rows = ch.run(*build_rule_usage_sql(device, rule, "now-3h", "now"))["rows"]
         assert sum(int(r["sessions"]) for r in rows) == sessions
+
+
+def test_observed_flows_sums_days_per_observer(raw, ch):
+    tenant = "t_contract_tuples"
+    today = _NOW.date()
+    columns = [
+        "tenant_id",
+        "observer_hostname",
+        "ingress_zone",
+        "egress_zone",
+        "day",
+        "src_ip",
+        "dst_ip_eff",
+        "transport",
+        "dst_port",
+        "app",
+        "provider",
+        "sessions",
+        "bytes",
+        "first_seen",
+        "last_seen",
+        "logged_rules",
+        "outcomes",
+    ]
+
+    def row(observer, days_ago, src, sessions, outcome):
+        seen = _NOW - dt.timedelta(days=days_ago)
+        return [
+            tenant,
+            observer,
+            "trust",
+            "dmz",
+            today - dt.timedelta(days=days_ago),
+            src,
+            "198.51.100.9",
+            "tcp",
+            443,
+            "",
+            "juniper",
+            sessions,
+            sessions * 10,
+            seen,
+            seen,
+            [],
+            [outcome],
+        ]
+
+    raw.command(f"DELETE FROM ssdf.flow_tuples_daily WHERE tenant_id = '{tenant}'")
+    rows = [
+        row("fw-a.example.com", 1, "192.0.2.5", 2, "success"),
+        row("fw-a.example.com", 2, "192.0.2.5", 3, "failure"),
+        row("fw-b", 1, "192.0.2.5", 7, "success"),
+        row("fw-b", 1, "203.0.113.5", 100, "success"),  # outside the source CIDR
+        row("fw-b", 40, "192.0.2.5", 100, "success"),  # outside the window
+    ]
+    raw.insert("ssdf.flow_tuples_daily", rows, column_names=columns)
+    try:
+        found = ch.run(
+            *build_observed_flows(
+                src="192.0.2.0/24", dst="198.51.100.9", port=443, since_days=14, tenant=tenant
+            )
+        )["rows"]
+        assert [(r["observer"], r["sessions"], r["bytes"]) for r in found] == [
+            ("fw-b", 7, 70),
+            ("fw-a.example.com", 5, 50),
+        ]
+        assert found[1]["outcomes"] == ["failure", "success"]
+        assert found[1]["first_seen"] < found[1]["last_seen"]
+        one = ch.run(*build_observed_flows(observer="fw-a", tenant=tenant))["rows"]
+        assert [r["sessions"] for r in one] == [5]
+        through = ch.run(*build_observed_flows_through(tenant))["rows"]
+        assert through == [{"through": str(today - dt.timedelta(days=1))}]
+        assert ch.run(*build_observed_flows_through("t_nobody"))["rows"] == [{"through": None}]
+    finally:
+        raw.command(f"DELETE FROM ssdf.flow_tuples_daily WHERE tenant_id = '{tenant}'")

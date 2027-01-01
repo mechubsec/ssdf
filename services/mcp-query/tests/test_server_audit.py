@@ -26,6 +26,7 @@ EXPECTED_TOOLS = {
     "explain_access",
     "configured_policies",
     "observed_by",
+    "observed_flows",
     "ingest_status",
     "fabric_status",
     "lab_topology_snapshot",
