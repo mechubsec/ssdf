@@ -17,6 +17,9 @@ from ..models import (
     ATTACHES_TO,
     HAS_ADDRESS,
     HOSTS,
+    RULE,
+    TALKED_TO,
+    GOVERNED_BY,
 )
 from .unionfind import UnionFind
 
@@ -299,11 +302,20 @@ def resolve_graph(
         e["attrs"]["evidence"] = ",".join(sorted(edge_evidence[eid]))
 
     for fe in flow_edges:
-        for endpoint in (fe["src_id"], fe["dst_id"]):
-            if endpoint in nodes:
-                continue
-            n = touch_node(endpoint, HOST, "", fe["first_seen"])
-            n["attrs"]["unresolved"] = "l3_only"
         edges[fe["edge_id"]] = fe
+        # Only some endpoints are addresses: governed_by starts at a talked_to
+        # edge id, and zone ids get no node yet.
+        if fe["edge_type"] == GOVERNED_BY:
+            for seen in (fe["first_seen"], fe["last_seen"]):
+                touch_node(fe["dst_id"], RULE, fe["attrs"]["rule_name"], seen)
+            continue
+        host_ids = [fe["src_id"]]
+        if fe["edge_type"] == TALKED_TO:
+            host_ids.append(fe["dst_id"])
+        for host_id in host_ids:
+            if host_id in nodes:
+                continue
+            n = touch_node(host_id, HOST, "", fe["first_seen"])
+            n["attrs"]["unresolved"] = "l3_only"
 
     return list(nodes.values()), list(edges.values())
