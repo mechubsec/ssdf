@@ -76,7 +76,7 @@ it is for models that run on my own hardware.
 
 ## How to use
 
-Point an MCP client at `http://127.0.0.1:30032/mcp` (streamable HTTP) and send `Authorization: Bearer <MCP_AUTH_TOKEN>`. This is the **sovereign** tier: use it only from a model running on hardware you control.
+Point an MCP client at `http://127.0.0.1:30032/mcp` (streamable HTTP) and send `Authorization: Bearer <MCP_AUTH_TOKEN>`. This is the **sovereign** tier: use it only from a model running on hardware you control. To connect from another host, see [remote access](docs/remote-access.md).
 
 | Tools | What they answer |
 | --- | --- |
