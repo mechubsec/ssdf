@@ -269,6 +269,7 @@ Operator-approved, one guest at a time, after W1 to W3 have been stable for a we
 - superseded `tokens.json.bak-*` files on 702 and `vector.toml.bak*` files on 700;
 - httpx INFO logging on 704, which fills the journal's size cap in under three days and evicts the
   history needed to date an outage. Set the `httpx` and `mcp` loggers to WARNING.
+  (Done in code in `ssdf_common.mcp_client`; takes effect at the next deploy.)
 
 ---
 

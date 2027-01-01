@@ -1,5 +1,6 @@
 """Unit tests for ssdf_common.mcp_client."""
 
+import logging
 from dataclasses import dataclass
 
 import pytest
@@ -91,3 +92,9 @@ def test_call_tool_returns_normally_within_the_timeout():
     client = McpToolClient(McpEndpoint(url="http://example.invalid/mcp", token="t"), timeout_secs=5)
     client._call = _fast
     assert client.call_tool("t", {}) == "ok"
+
+
+def test_request_loggers_are_quiet():
+    """Per-request INFO lines must stay out of the journal when a job logs at INFO."""
+    for name in ("httpx", "mcp.client.streamable_http"):
+        assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
