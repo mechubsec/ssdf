@@ -126,8 +126,8 @@ class FakeStore:
                 return n
         return None
 
-    def load_subgraph(self, since_iso, limit=5000):
-        return NODES, EDGES, False
+    def load_subgraph(self, since_iso, limit=5000, layers=None):
+        return NODES, [e for e in EDGES if layers is None or e["layer"] in layers], False
 
     def nodes_by_attr(self, role=None, kind=None, limit=5000):
         # Mirrors ClickHouseGraphStore: select nodes directly (NOT edge-derived),
@@ -234,7 +234,7 @@ def test_topology_snapshot_role_surfaces_isolated_nodes():
         def find_node(self, identifier):
             return None
 
-        def load_subgraph(self, since_iso, limit=5000):
+        def load_subgraph(self, since_iso, limit=5000, layers=None):
             return [], [], False
 
         def nodes_by_attr(self, role=None, kind=None, limit=5000):
@@ -262,7 +262,7 @@ CALLS = {
 
 
 class CutEdgesStore(FakeStore):
-    def load_subgraph(self, since_iso, limit=5000):
+    def load_subgraph(self, since_iso, limit=5000, layers=None):
         return NODES, EDGES, True
 
 
@@ -290,3 +290,65 @@ def test_cut_subgraph_is_reported(name):
 
 def test_cut_inventory_is_reported_by_filtered_snapshot():
     assert CALLS["topology_snapshot_role"](TopoTools(CutNodesStore()))["truncated"] is True
+
+
+class ArpStore:
+    """Layer-aware: a busy flow layer fills the cap unless the query filters by layer."""
+
+    NODES = {
+        "mac1": {"node_id": "mac1", "kind": "host", "name": "aa:bb", "identifiers": {}},
+        "ip1": {"node_id": "ip1", "kind": "host", "name": "", "identifiers": {}},
+        "z": {"node_id": "z", "kind": "segment", "name": "fw1/trust", "identifiers": {}},
+    }
+    EDGES = [
+        {"edge_id": "t", "src_id": "ip1", "dst_id": "x", "edge_type": "talked_to", "layer": "flow"},
+        {
+            "edge_id": "a",
+            "src_id": "mac1",
+            "dst_id": "ip1",
+            "edge_type": "has_address",
+            "layer": "l3",
+        },
+        {
+            "edge_id": "m",
+            "src_id": "ip1",
+            "dst_id": "z",
+            "edge_type": "member_of",
+            "layer": "segment",
+            "attrs": {"ip": "10.0.0.5", "zone": "trust"},
+        },
+    ]
+
+    def find_node(self, identifier):
+        return self.NODES[{"10.0.0.5": "mac1", "fw1/trust": "z"}[identifier]]
+
+    def load_subgraph(self, since_iso, limit=5000, layers=None):
+        edges = [e for e in self.EDGES if layers is None or e["layer"] in layers]
+        cut = len(edges) > 1
+        edges = edges[:1]  # cap of one edge, newest (flow) first
+        ids = {e["src_id"] for e in edges} | {e["dst_id"] for e in edges}
+        return [n for i, n in self.NODES.items() if i in ids], edges, cut
+
+
+def test_segment_members_are_not_crowded_out_by_other_layers():
+    out = TopoTools(ArpStore()).neighbors("fw1/trust", layer="segment")
+    assert [e["edge_id"] for e in out["edges"]] == ["m"]
+    assert out["truncated"] is False
+
+
+def test_segment_member_is_identified_by_ip():
+    out = TopoTools(ArpStore()).neighbors("fw1/trust", layer="segment")
+    member = next(n for n in out["nodes"] if n["node_id"] == "ip1")
+    assert member["name"] == "10.0.0.5" and member["identifiers"]["ip"] == "10.0.0.5"
+
+
+def test_segment_lookup_by_arp_known_ip_follows_has_address():
+    out = TopoTools(ArpStore()).neighbors("10.0.0.5", layer="segment")
+    assert out["root"] == "mac1"
+    assert [(e["src_id"], e["dst_id"]) for e in out["edges"]] == [("mac1", "z")]
+    assert {n["node_id"] for n in out["nodes"]} == {"mac1", "z"}
+
+
+def test_zones_and_layer_snapshot_are_not_crowded_out():
+    snapshot = TopoTools(ArpStore()).topology_snapshot(layer="segment")
+    assert [e["edge_id"] for e in snapshot["edges"]] == ["m"]

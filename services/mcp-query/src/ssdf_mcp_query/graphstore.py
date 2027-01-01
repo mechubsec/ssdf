@@ -60,7 +60,11 @@ def build_node_match_sql(value: str, tenant: str, schema: str = "ssdf") -> tuple
 
 
 def build_subgraph_sql(
-    since_iso: str, tenant: str, limit: int = 5000, schema: str = "ssdf"
+    since_iso: str,
+    tenant: str,
+    limit: int = 5000,
+    schema: str = "ssdf",
+    layers: list[str] | None = None,
 ) -> tuple[str, dict]:
     # The SELECT aliases `toString(last_seen) AS last_seen`. An UNQUALIFIED
     # `last_seen` in WHERE/ORDER BY binds to that String alias, not the real
@@ -69,13 +73,20 @@ def build_subgraph_sql(
     # (' ' vs 'T'), so every row sharing a UTC date with the window start was
     # silently dropped — a same-day window returned 0 edges instead of all of
     # them, with no error. Qualify the column and parse the bound explicitly.
+    # Layers are filtered here, not by the caller: other layers must not use up the cap.
+    params: dict = {"tenant": tenant, "since": since_iso}
+    layer_clause = ""
+    if layers is not None:
+        layer_clause = "AND layer IN {layers:Array(String)} "
+        params["layers"] = layers
     sql = (
         f"SELECT {_edge_columns(schema)} FROM {schema}.graph_edges FINAL "
         "WHERE tenant_id = {tenant:String} "
         "AND graph_edges.last_seen >= parseDateTimeBestEffort({since:String}) "
+        f"{layer_clause}"
         f"ORDER BY graph_edges.last_seen DESC LIMIT {int(limit)}"
     )
-    return sql, {"tenant": tenant, "since": since_iso}
+    return sql, params
 
 
 def build_nodes_by_id_sql(
@@ -124,7 +135,7 @@ class GraphStore(Protocol):
     def find_node(self, identifier: str) -> dict | None: ...
     # Both queries also return True when `limit` cut rows.
     def load_subgraph(
-        self, since_iso: str, limit: int = 5000
+        self, since_iso: str, limit: int = 5000, layers: list[str] | None = None
     ) -> tuple[list[dict], list[dict], bool]: ...
     def nodes_by_attr(
         self, role: str | None = None, kind: str | None = None, limit: int = 5000
@@ -172,12 +183,12 @@ class ClickHouseGraphStore:
         return rows[0] if rows else None
 
     def load_subgraph(
-        self, since_iso: str, limit: int = 5000
+        self, since_iso: str, limit: int = 5000, layers: list[str] | None = None
     ) -> tuple[list[dict], list[dict], bool]:
-        """Newest `limit` edges and their nodes; True if older edges were cut."""
+        """Newest `limit` edges (of `layers`, else all) and their nodes; True if older were cut."""
         # One extra row tells a cut result from one that exactly fills the cap.
         edge_sql, edge_params = build_subgraph_sql(
-            since_iso, self._tenant, limit + 1, schema=self._schema
+            since_iso, self._tenant, limit + 1, schema=self._schema, layers=layers
         )
         rows = self._ch.run(edge_sql, edge_params)["rows"]
         edges = rows[:limit]

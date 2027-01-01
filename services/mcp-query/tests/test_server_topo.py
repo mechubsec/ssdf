@@ -13,7 +13,7 @@ def test_topo_tools_constructs_with_store():
         def find_node(self, i):
             return None
 
-        def load_subgraph(self, since, limit=5000):
+        def load_subgraph(self, since, limit=5000, layers=None):
             return [], [], False
 
     t = TopoTools(S())
