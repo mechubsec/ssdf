@@ -55,9 +55,15 @@ GRANT SELECT ON ssdf.graph_edges TO ssdf_view_definer;
 -- re-apply of this migration (e.g. adding a future public view) must never
 -- rotate the key out from under already-pseudonymised ids.
 CREATE TABLE IF NOT EXISTS ssdf.view_pseudonym_key (hi UInt64, lo UInt64) ENGINE = TinyLog;
+-- The key is sent as insert data, after FORMAT, not as part of the query text.
+-- It goes through a staging table because the once-only guard needs a SELECT.
+CREATE OR REPLACE TABLE ssdf.view_pseudonym_seed (hi UInt64, lo UInt64) ENGINE = TinyLog;
+INSERT INTO ssdf.view_pseudonym_seed (hi, lo)
+    FORMAT Values (${VIEW_PSEUDONYM_KEY_HI}, ${VIEW_PSEUDONYM_KEY_LO});
 INSERT INTO ssdf.view_pseudonym_key (hi, lo)
-    SELECT toUInt64(${VIEW_PSEUDONYM_KEY_HI}), toUInt64(${VIEW_PSEUDONYM_KEY_LO})
+    SELECT hi, lo FROM ssdf.view_pseudonym_seed
     WHERE (SELECT count() FROM ssdf.view_pseudonym_key) = 0;
+DROP TABLE ssdf.view_pseudonym_seed SYNC;
 -- ssdf_view_definer ONLY. Never grant this table to ssdf_public or ssdf_ro.
 GRANT SELECT ON ssdf.view_pseudonym_key TO ssdf_view_definer;
 

@@ -252,6 +252,19 @@ def test_public_view_definitions_do_not_contain_the_pseudonym_key(public_client)
         assert _KEY_LO not in as_select
 
 
+def test_key_seed_sends_the_key_as_data_only(base_url):
+    def _post(sql: str) -> str:
+        request = urllib.request.Request(base_url, data=sql.encode("utf-8"), method="POST")
+        return urllib.request.urlopen(request, timeout=30).read().decode("utf-8").strip()
+
+    assert _post("SELECT hi, lo FROM ssdf.view_pseudonym_key") == f"{_KEY_HI}\t{_KEY_LO}"
+    _post("SYSTEM FLUSH LOGS")
+    seeds = "FROM system.query_log WHERE query LIKE 'INSERT INTO ssdf.view_pseudonym%'"
+    assert _post(f"SELECT count() > 0 {seeds}") == "1"
+    for key in (_KEY_HI, _KEY_LO):
+        assert _post(f"SELECT countIf(position(query, '{key}') > 0) {seeds}") == "0"
+
+
 def test_public_views_still_pseudonymise_consistently_via_the_key_table(public_client):
     """The key moved out of the view body (F2); the pseudonymisation and the
     node/edge join-key property (M16a) it must not have regressed."""

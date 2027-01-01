@@ -16,6 +16,7 @@ Release details are on the [releases page](https://github.com/mechubsec/ssdf/rel
 - Audit verification: a chain of which only the oldest records have expired is clean when a later, signed record links back to them and the archive still holds the last expired one.
 - Migrations run on an empty database and without a terminal.
 - Fixes to Junos global and full-hostname rule matching, the policy rollups, policy-drift queries and flows without a byte count.
+- Hardening: migration 008 sends the view pseudonym key to ClickHouse as insert data, not as query text.
 
 ## 0.2.0 - 2026-08-27
 
