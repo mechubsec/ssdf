@@ -27,6 +27,7 @@ EXPECTED = {
     "explain_access": {"security_log", "topology", "identity", "firewall_config"},
     "configured_policies": {"firewall_config"},
     "observed_by": {"security_log"},
+    "observed_flows": {"security_log"},
     "ingest_status": {"security_log"},
     "fabric_status": {"security_log"},
     "lab_topology_snapshot": {"topology"},

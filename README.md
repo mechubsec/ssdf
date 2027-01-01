@@ -80,7 +80,7 @@ Point an MCP client at `http://127.0.0.1:30032/mcp` (streamable HTTP) and send `
 
 | Tools | What they answer |
 | --- | --- |
-| `describe_schema`, `query_flows`, `top_talkers`, `zone_matrix`, `run_sql` | Traffic and log queries; `run_sql` takes guarded `SELECT` only |
+| `describe_schema`, `query_flows`, `top_talkers`, `zone_matrix`, `observed_flows`, `run_sql` | Traffic and log queries; `run_sql` takes guarded `SELECT` only |
 | `get_entity`, `locate`, `neighbors`, `find_path`, `topology_snapshot` | Who and where |
 | `explain_access`, `configured_policies`, `rule_usage`, `unused_rules`, `change_impact`, `policy_drift` | What the firewall rules allow and do |
 | `ingest_status`, `fabric_status`, `whoami` | Health and your own token |

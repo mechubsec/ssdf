@@ -37,6 +37,7 @@ TOOL_DATA_CLASSES: dict[str, frozenset[str]] = {
     "explain_access": frozenset({"security_log", "topology", "identity", "firewall_config"}),
     "configured_policies": frozenset({"firewall_config"}),
     "observed_by": frozenset({"security_log"}),
+    "observed_flows": frozenset({"security_log"}),
     "ingest_status": frozenset({"security_log"}),
     "fabric_status": frozenset({"security_log"}),
     "lab_topology_snapshot": frozenset({"topology"}),

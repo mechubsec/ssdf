@@ -44,6 +44,7 @@ SOVEREIGN_TOOLS = PUBLIC_TOOLS | frozenset(
         "host_log_patterns",
         "configured_policies",
         "observed_by",
+        "observed_flows",
         "reidentify",
         "ingest_status",
         "fabric_status",

@@ -4,6 +4,7 @@ Release details are on the [releases page](https://github.com/mechubsec/ssdf/rel
 
 ## Unreleased
 
+- MCP: `observed_flows` returns the protocols and ports seen between sources and destinations, per firewall, from the daily flow rollup (sovereign tier only).
 - The single-host systemd profile works as documented; a drop-in points the MCP server at the local ClickHouse.
 - The MCP servers start on newer systemd, such as 257 in Debian 13. They refused the token file because systemd shows a loaded credential as mode 0440.
 - OPNsense firewall logs are parsed into `ssdf.events`.

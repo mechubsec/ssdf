@@ -56,7 +56,7 @@ the nginx edge, not one server with a permission flag:
   opaque per-entity surrogates, not real IP/MAC). Tools that return any
   `firewall_config` data (e.g. `enforcement_points`) stay sovereign-only even
   then, since `firewall_config` is not configurable. A fixed set — access/audit
-  tools (`explain_access`, `configured_policies`, `observed_by`, `reidentify`,
+  tools (`explain_access`, `configured_policies`, `observed_by`, `observed_flows`, `reidentify`,
   `recent_alerts`, `alert_counts`, `rule_history`, `rule_usage`, `unused_rules`, `explain_rule`,
   `change_impact`, `policy_drift`, `lab_topology_snapshot`) and liveness tools (`ingest_status`, `fabric_status`) — is
   never constructed on the public process at all, not just filtered out. See

@@ -12,6 +12,8 @@ from .builders import (
     build_host_log_patterns,
     build_host_log_patterns_count,
     build_host_log_sources,
+    build_observed_flows,
+    build_observed_flows_through,
     build_query_flows,
     build_top_talkers,
     build_zone_matrix,
@@ -39,6 +41,10 @@ _FLOW_UNTRUSTED_COLUMNS = (
 
 # zone_matrix rows: zone names and observer hostnames are log-derived free text.
 _ZONE_MATRIX_UNTRUSTED_COLUMNS = ("from_zone", "to_zone", "observer")
+
+
+# observed_flows rows: the same log-derived free text, carried through the rollup.
+_OBSERVED_FLOWS_UNTRUSTED_COLUMNS = ("observer", "ingress_zone", "egress_zone", "app")
 
 
 # host_log_patterns: every syslog sender is attacker-influenced; source/kind are fixed enums.
@@ -136,6 +142,48 @@ class Tools:
         truncated = len(rows) > clamped
         rows = _wrap_untrusted_columns(rows[:clamped], _ZONE_MATRIX_UNTRUSTED_COLUMNS)
         return {**result, "rows": rows, "row_count": len(rows), "truncated": truncated}
+
+    def observed_flows(
+        self,
+        src=None,
+        dst=None,
+        observer=None,
+        ingress_zone=None,
+        egress_zone=None,
+        transport=None,
+        port=None,
+        since_days=14,
+        limit=100,
+    ) -> dict:
+        """Rolled-up flow tuples per observer; flags truncation via a limit+1 probe row."""
+        try:
+            sql, params = build_observed_flows(
+                src=src,
+                dst=dst,
+                observer=observer,
+                ingress_zone=ingress_zone,
+                egress_zone=egress_zone,
+                transport=transport,
+                port=port,
+                since_days=since_days,
+                limit=limit,
+            )
+        except (BuilderError, ValueError) as exc:
+            return {"error": "validation", "detail": str(exc)}
+        clamped = max(1, min(int(limit), MAX_LIMIT))
+        found = self._safe_execute(sql, params, clamped + 1)
+        if "rows" not in found:
+            return found
+        latest = self._safe_execute(*build_observed_flows_through(), 1)
+        if "rows" not in latest:
+            return latest
+        flows = _wrap_untrusted_columns(found["rows"][:clamped], _OBSERVED_FLOWS_UNTRUSTED_COLUMNS)
+        return {
+            "flows": flows,
+            "row_count": len(flows),
+            "through": latest["rows"][0]["through"] if latest["rows"] else None,
+            "truncated": len(found["rows"]) > clamped,
+        }
 
     def host_log_patterns(
         self, since=None, until=None, min_severity=3, limit=300, offset=0, host=None
