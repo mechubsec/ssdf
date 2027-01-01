@@ -52,8 +52,8 @@ NODES = [
     },
     {
         "node_id": "z1",
-        "kind": "zone",
-        "name": "untrust",
+        "kind": "segment",
+        "name": "fw1/untrust",
         "identifiers": {},
         "first_seen": "x",
         "last_seen": "y",
@@ -109,8 +109,8 @@ EDGES = [
         "edge_id": "iz",
         "src_id": "d",
         "dst_id": "z1",
-        "edge_type": "in_zone",
-        "layer": "flow",
+        "edge_type": "member_of",
+        "layer": "segment",
         "first_seen": "x",
         "last_seen": "y",
         "confidence": 1.0,
@@ -166,6 +166,13 @@ def test_neighbors_depth1():
     assert "sw1" in nbr_ids and "d" in nbr_ids
 
 
+def test_neighbors_follows_segment_edges_only_when_asked():
+    assert "z1" not in {n["node_id"] for n in tools().neighbors("h", depth=3)["nodes"]}
+    out = tools().neighbors("z1", layer="segment", depth=3)
+    assert {n["node_id"] for n in out["nodes"]} == {"z1", "d"}
+    assert [e["edge_id"] for e in out["edges"]] == ["iz"]
+
+
 def test_find_path_physical():
     out = tools().find_path("h", "fw1", layer="physical")
     assert out["found"] is True
@@ -176,6 +183,7 @@ def test_enforcement_points_names_firewall_and_rule():
     out = tools().enforcement_points("10.64.0.5", "10.64.0.9")
     assert "allow-web" in out["rules"]
     assert "fw1" in out["firewalls"]
+    assert out["zones"] == ["untrust"]
 
 
 def test_topology_snapshot_bounded():

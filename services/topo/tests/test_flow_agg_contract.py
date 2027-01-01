@@ -75,3 +75,8 @@ def test_mixed_group_keeps_real_total(raw):
 def test_talked_to_edge_never_stores_the_string_none(raw):
     edges = flow_to_edges(_rows(raw), TENANT)
     assert {e["attrs"]["bytes"] for e in edges if e["edge_type"] == "talked_to"} == {"0", "100"}
+
+
+def test_zones_are_collected_per_firewall(raw):
+    row = next(r for r in _rows(raw) if r["src_ip"] == "203.0.113.1")
+    assert [tuple(z) for z in row["zones"]] == [("", "", "", "203.0.113.2")]

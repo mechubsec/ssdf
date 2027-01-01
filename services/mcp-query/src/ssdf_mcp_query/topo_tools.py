@@ -107,6 +107,14 @@ class TopoTools:
         nid = node["node_id"]
         if nid not in graph:
             return {"nodes": [node], "edges": [], "truncated": truncated}
+        # Shared membership is not connectivity: walk segment edges only when asked for.
+        graph = graph.edge_subgraph(
+            (u, v, k)
+            for u, v, k, data in graph.edges(keys=True, data=True)
+            if (data.get("layer") == "segment") == (layer == "segment")
+        )
+        if nid not in graph:
+            return {"nodes": [node], "edges": [], "root": nid, "truncated": truncated}
         ug = graph.to_undirected(as_view=False)
         reach = nx.ego_graph(ug, nid, radius=depth)
         out_nodes, out_edges = [], []
@@ -162,7 +170,8 @@ class TopoTools:
                         rule = node_by_id.get(g["dst_id"], {})
                         # F3 (MEC-167): no `attrs` column on the public edge view.
                         rules.add(rule.get("name") or g.get("attrs", {}).get("rule_name", ""))
-            if e["edge_type"] == "in_zone" and e["src_id"] in (s, d):
+            # Subnet/VLAN membership carries no `zone` attr, and neither does the public view.
+            if e["edge_type"] == "member_of" and e["src_id"] in (s, d):
                 zones.add(e.get("attrs", {}).get("zone", ""))
         ug = self._undirected_layer(graph, {"l1", "l2"})
         for endpoint in (s, d):

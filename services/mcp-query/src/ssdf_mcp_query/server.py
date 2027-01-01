@@ -256,7 +256,8 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         identifier: str, layer: str | None = None, depth: int = 1, since_hours: int | None = None
     ) -> dict:
         """L2/L3-adjacent nodes/edges around an entity, optionally filtered by layer
-        (l2|l3|flow|virt). Adjacency only — for firewall attribution use explain_access
+        (l2|l3|flow|virt|segment). Zone membership is followed only with layer="segment":
+        neighbors("<device>/<zone>", layer="segment") lists that zone's members. Adjacency only — for firewall attribution use explain_access
         (which rule/firewall) or observed_by (which firewall logged it).
         `truncated` true means a row cap cut the graph."""
         return topo.neighbors(identifier, layer=layer, depth=depth, since_hours=since_hours)

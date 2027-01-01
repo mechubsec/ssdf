@@ -12,9 +12,8 @@ INTERFACE = "interface"
 HOST = "host"
 IDENTITY = "identity"
 SEGMENT = "segment"
-ZONE = "zone"
 RULE = "rule"
-NODE_KINDS = {DEVICE, INTERFACE, HOST, IDENTITY, SEGMENT, ZONE, RULE}
+NODE_KINDS = {DEVICE, INTERFACE, HOST, IDENTITY, SEGMENT, RULE}
 
 # --- edge types ---
 PHYSICAL_LINK = "physical_link"
@@ -26,7 +25,6 @@ TUNNEL = "tunnel"
 HOSTS = "hosts"
 TALKED_TO = "talked_to"
 GOVERNED_BY = "governed_by"
-IN_ZONE = "in_zone"
 AUTHENTICATED_AS = "authenticated_as"
 EDGE_TYPES = {
     PHYSICAL_LINK,
@@ -38,11 +36,10 @@ EDGE_TYPES = {
     HOSTS,
     TALKED_TO,
     GOVERNED_BY,
-    IN_ZONE,
     AUTHENTICATED_AS,
 }
 
-LAYERS = {"l1", "l2", "l3", "virt", "flow"}
+LAYERS = {"l1", "l2", "l3", "virt", "flow", "segment"}
 
 
 @dataclass(frozen=True)
