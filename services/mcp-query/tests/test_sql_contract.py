@@ -368,6 +368,7 @@ _IPS = ["203.0.113.10", "203.0.113.20"]
 ALL_BUILDERS = {
     "node_match": lambda: build_node_match_sql("203.0.113.10", TENANT),
     "subgraph": lambda: build_subgraph_sql(_SINCE_SAME_DAY, TENANT),
+    "subgraph_layers": lambda: build_subgraph_sql(_SINCE_SAME_DAY, TENANT, layers=["l2"]),
     "nodes_by_id": lambda: build_nodes_by_id_sql(["host-a"], TENANT),
     "nodes_by_attr_role": lambda: build_nodes_by_attr_sql("firewall", None, TENANT),
     "nodes_by_attr_kind": lambda: build_nodes_by_attr_sql(None, "device", TENANT),

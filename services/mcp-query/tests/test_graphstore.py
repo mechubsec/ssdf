@@ -350,3 +350,14 @@ def test_nodes_by_attr_reports_a_cut_even_after_collapsing(count, cut):
     nodes, truncated = ClickHouseGraphStore(_RowsCH(count)).nodes_by_attr(kind="device", limit=2)
     assert truncated is cut
     assert len(nodes) == 1
+
+
+def test_subgraph_sql_filters_layers_before_the_cap():
+    sql, params = build_subgraph_sql(since_iso="x", tenant="t_main", layers=["segment"])
+    assert sql.index("layer IN {layers:Array(String)}") < sql.index("LIMIT")
+    assert params["layers"] == ["segment"]
+
+
+def test_subgraph_sql_without_layers_has_no_layer_filter():
+    sql, params = build_subgraph_sql(since_iso="x", tenant="t_main")
+    assert "layer IN" not in sql and "layers" not in params
