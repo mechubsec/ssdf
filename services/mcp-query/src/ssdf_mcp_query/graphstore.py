@@ -122,10 +122,13 @@ def build_nodes_by_attr_sql(
 
 class GraphStore(Protocol):
     def find_node(self, identifier: str) -> dict | None: ...
-    def load_subgraph(self, since_iso: str, limit: int = 5000) -> tuple[list[dict], list[dict]]: ...
+    # Both queries also return True when `limit` cut rows.
+    def load_subgraph(
+        self, since_iso: str, limit: int = 5000
+    ) -> tuple[list[dict], list[dict], bool]: ...
     def nodes_by_attr(
         self, role: str | None = None, kind: str | None = None, limit: int = 5000
-    ) -> list[dict]: ...
+    ) -> tuple[list[dict], bool]: ...
 
 
 def _collapse_superseded(rows: list[dict]) -> list[dict]:
@@ -168,11 +171,16 @@ class ClickHouseGraphStore:
         rows = self._ch.run(sql, params)["rows"]
         return rows[0] if rows else None
 
-    def load_subgraph(self, since_iso: str, limit: int = 5000) -> tuple[list[dict], list[dict]]:
+    def load_subgraph(
+        self, since_iso: str, limit: int = 5000
+    ) -> tuple[list[dict], list[dict], bool]:
+        """Newest `limit` edges and their nodes; True if older edges were cut."""
+        # One extra row tells a cut result from one that exactly fills the cap.
         edge_sql, edge_params = build_subgraph_sql(
-            since_iso, self._tenant, limit, schema=self._schema
+            since_iso, self._tenant, limit + 1, schema=self._schema
         )
-        edges = self._ch.run(edge_sql, edge_params)["rows"]
+        rows = self._ch.run(edge_sql, edge_params)["rows"]
+        edges = rows[:limit]
         node_ids = sorted({e["src_id"] for e in edges} | {e["dst_id"] for e in edges})
         nodes: list[dict] = []
         if node_ids:
@@ -180,10 +188,15 @@ class ClickHouseGraphStore:
                 node_ids, self._tenant, schema=self._schema
             )
             nodes = self._ch.run(node_sql, node_params)["rows"]
-        return nodes, edges
+        return nodes, edges, len(rows) > limit
 
     def nodes_by_attr(
         self, role: str | None = None, kind: str | None = None, limit: int = 5000
-    ) -> list[dict]:
-        sql, params = build_nodes_by_attr_sql(role, kind, self._tenant, limit, schema=self._schema)
-        return _collapse_superseded(self._ch.run(sql, params)["rows"])
+    ) -> tuple[list[dict], bool]:
+        """Inventory nodes by attribute; True if the row cap cut any."""
+        sql, params = build_nodes_by_attr_sql(
+            role, kind, self._tenant, limit + 1, schema=self._schema
+        )
+        rows = self._ch.run(sql, params)["rows"]
+        # Judged on raw rows: collapsing duplicates can shrink a cut result below the cap.
+        return _collapse_superseded(rows[:limit]), len(rows) > limit

@@ -80,7 +80,7 @@ class LivenessTools:
         staleness = staleness_hours if staleness_hours is not None else self._staleness
 
         # Expected set part 1: topology firewall nodes (kind='device', attrs['role']='firewall')
-        topo_firewalls = self._graph.nodes_by_attr(role="firewall", kind="device")
+        topo_firewalls, _ = self._graph.nodes_by_attr(role="firewall", kind="device")
         topo_by_name: dict[str, dict] = {}
         for node in topo_firewalls:
             name = node.get("name", "")

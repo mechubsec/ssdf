@@ -5,7 +5,10 @@ import datetime as _dt
 import json
 import os
 
+import pytest
+
 from ssdf_mcp_query.public_snapshot import (
+    PublicSnapshotTools,
     ALLOWLIST,
     MAX_NODES,
     SCHEMA_VERSION,
@@ -218,3 +221,15 @@ def test_duplicate_graph_rows_for_one_device_collapse_to_one_node():
     assert snap["node_count"] == 1
     # the surviving entry must reflect the CURRENT row, not the stale one
     assert snap["nodes"][0]["reachable"] is True
+
+
+@pytest.mark.parametrize("nodes_cut, edges_cut", [(True, False), (False, True)])
+def test_a_cut_store_query_is_reported(nodes_cut, edges_cut):
+    class _Store:
+        def nodes_by_attr(self, kind=None):
+            return [], nodes_cut
+
+        def load_subgraph(self, since_iso):
+            return [], [], edges_cut
+
+    assert PublicSnapshotTools(_Store()).lab_topology_snapshot()["truncated"] is True

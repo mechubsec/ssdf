@@ -17,7 +17,7 @@ class _FakeGraphStore:
             result = [n for n in result if n.get("attrs", {}).get("role") == role]
         if kind:
             result = [n for n in result if n.get("kind") == kind]
-        return result
+        return result, False
 
 
 class _FakeCHClient:

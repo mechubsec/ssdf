@@ -14,7 +14,7 @@ def test_topo_tools_constructs_with_store():
             return None
 
         def load_subgraph(self, since, limit=5000):
-            return [], []
+            return [], [], False
 
     t = TopoTools(S())
     for name in (

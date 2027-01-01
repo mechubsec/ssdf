@@ -1,3 +1,7 @@
+import datetime as dt
+
+import pytest
+
 from ssdf_mcp_query.topo_tools import TopoTools
 
 NODES = [
@@ -123,7 +127,7 @@ class FakeStore:
         return None
 
     def load_subgraph(self, since_iso, limit=5000):
-        return NODES, EDGES
+        return NODES, EDGES, False
 
     def nodes_by_attr(self, role=None, kind=None, limit=5000):
         # Mirrors ClickHouseGraphStore: select nodes directly (NOT edge-derived),
@@ -133,7 +137,7 @@ class FakeStore:
             out = [n for n in out if n.get("attrs", {}).get("role") == role]
         if kind is not None:
             out = [n for n in out if n.get("kind") == kind]
-        return out
+        return out, False
 
 
 def tools():
@@ -223,11 +227,58 @@ def test_topology_snapshot_role_surfaces_isolated_nodes():
             return None
 
         def load_subgraph(self, since_iso, limit=5000):
-            return [], []
+            return [], [], False
 
         def nodes_by_attr(self, role=None, kind=None, limit=5000):
-            return [iso_fw] if role == "firewall" else []
+            return ([iso_fw] if role == "firewall" else []), False
 
     out = TopoTools(IsolatedStore()).topology_snapshot(role="firewall")
     assert {n["name"] for n in out["nodes"]} == {"panosvm"}
     assert out["edges"] == []
+
+
+CALLS = {
+    "get_entity": lambda t: t.get_entity("h"),
+    "get_entity_missing": lambda t: t.get_entity("nope"),
+    "locate": lambda t: t.locate("h"),
+    "locate_missing": lambda t: t.locate("nope"),
+    "neighbors": lambda t: t.neighbors("h"),
+    "neighbors_missing": lambda t: t.neighbors("nope"),
+    "find_path": lambda t: t.find_path("h", "fw1"),
+    "find_path_missing": lambda t: t.find_path("h", "nope"),
+    "enforcement_points": lambda t: t.enforcement_points("h", "d"),
+    "enforcement_points_missing": lambda t: t.enforcement_points("h", "nope"),
+    "topology_snapshot": lambda t: t.topology_snapshot(),
+    "topology_snapshot_role": lambda t: t.topology_snapshot(role="firewall"),
+}
+
+
+class CutEdgesStore(FakeStore):
+    def load_subgraph(self, since_iso, limit=5000):
+        return NODES, EDGES, True
+
+
+class CutNodesStore(FakeStore):
+    def nodes_by_attr(self, role=None, kind=None, limit=5000):
+        return super().nodes_by_attr(role, kind)[0], True
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_every_response_carries_as_of_and_truncated(name):
+    before = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=1)
+    out = CALLS[name](tools())
+    as_of = dt.datetime.fromisoformat(out["as_of"])
+    assert before <= as_of <= dt.datetime.now(dt.timezone.utc)
+    assert out["truncated"] is False
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["locate", "neighbors", "find_path", "enforcement_points", "topology_snapshot"],
+)
+def test_cut_subgraph_is_reported(name):
+    assert CALLS[name](TopoTools(CutEdgesStore()))["truncated"] is True
+
+
+def test_cut_inventory_is_reported_by_filtered_snapshot():
+    assert CALLS["topology_snapshot_role"](TopoTools(CutNodesStore()))["truncated"] is True

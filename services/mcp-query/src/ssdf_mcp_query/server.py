@@ -215,7 +215,7 @@ def build_app(tier: str = "sovereign") -> FastMCP:
     def locate(identifier: str) -> dict:
         """Where an entity is ATTACHED at L2: switch/AP (or hypervisor bridge), port, VLAN.
         This is physical attachment, NOT firewall observation — for "which firewall sees
-        this IP" use observed_by."""
+        this IP" use observed_by. `truncated` true means a row cap cut the graph."""
         return topo.locate(identifier)
 
     def neighbors(
@@ -223,15 +223,18 @@ def build_app(tier: str = "sovereign") -> FastMCP:
     ) -> dict:
         """L2/L3-adjacent nodes/edges around an entity, optionally filtered by layer
         (l2|l3|flow|virt). Adjacency only — for firewall attribution use explain_access
-        (which rule/firewall) or observed_by (which firewall logged it)."""
+        (which rule/firewall) or observed_by (which firewall logged it).
+        `truncated` true means a row cap cut the graph."""
         return topo.neighbors(identifier, layer=layer, depth=depth, since_hours=since_hours)
 
     def find_path(src: str, dst: str, layer: str = "any") -> dict:
-        """Shortest path between two entities. layer: 'physical' (l1/l2), 'flow' (l3/flow), or 'any'."""
+        """Shortest path between two entities. layer: 'physical' (l1/l2), 'flow' (l3/flow), or 'any'.
+        `truncated` true means a row cap cut the graph, so a path may be missing or not shortest."""
         return topo.find_path(src, dst, layer=layer)
 
     def enforcement_points(src: str, dst: str) -> dict:
-        """Read-only: firewall device(s), zone(s), and rule(s) governing traffic between two entities."""
+        """Read-only: firewall device(s), zone(s), and rule(s) governing traffic between two entities.
+        `truncated` true means a row cap cut the graph, so results may be incomplete."""
         return topo.enforcement_points(src, dst)
 
     def topology_snapshot(
@@ -240,9 +243,10 @@ def build_app(tier: str = "sovereign") -> FastMCP:
         role: str | None = None,
         kind: str | None = None,
     ) -> dict:
-        """Bounded nodes+edges subgraph for visualization/LLM context; reports truncation.
+        """Bounded nodes+edges subgraph for visualization/LLM context.
         Filter with `role` (e.g. "firewall") or `kind` (e.g. "device") to enumerate just
-        those nodes — use role="firewall" to list the firewalls in the topology."""
+        those nodes — use role="firewall" to list the firewalls in the topology.
+        `truncated` true means a row cap cut the data; `as_of` is when it was read."""
         return topo.topology_snapshot(layer=layer, since_hours=since_hours, role=role, kind=kind)
 
     def explain_access(client: str, server: str, since_hours: int | None = None) -> dict:
